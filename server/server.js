@@ -245,7 +245,7 @@ app.post('/api/setup', (req, res) => {
   hit(ipKey);
   if (SETUP_LOCAL_ONLY && !isLocalRequest(req)) throw new HttpError(403, 'For safety, create the admin account on the computer that runs the inventory (http://localhost).');
   if (SETUP_CODE) {
-    const a = Buffer.from(String(req.body.setupCode || '')), b = Buffer.from(SETUP_CODE);
+    const a = Buffer.from(String(req.body.setupCode || '').trim().toLowerCase()), b = Buffer.from(SETUP_CODE.trim().toLowerCase());
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw new HttpError(403, 'Setup code is wrong.');
   }
   const name = str(req.body.name, { max: 60, required: true, label: 'Name' });
