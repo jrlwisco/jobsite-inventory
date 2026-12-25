@@ -1,6 +1,6 @@
 {
-  "name": "Job Site Inventory",
-  "short_name": "Inventory",
+  "name": "SiteStash",
+  "short_name": "SiteStash",
   "description": "Keep track of materials, tools and equipment: what you have, how many, and where it is.",
   "start_url": "./",
   "scope": "./",

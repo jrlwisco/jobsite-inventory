@@ -1,5 +1,5 @@
 /* Service worker: lets the app open with no internet. Bump VERSION when files change. */
-const VERSION = 'v2.5.0';
+const VERSION = 'v2.5.1';
 const SHELL = 'jobsite-inventory-' + VERSION;
 const API_CACHE = 'jobsite-api'; // last-seen lists/photos for viewing offline (cleared on sign-out)
 const FILES = [
@@ -61,7 +61,7 @@ self.addEventListener('fetch', e => {
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data && e.data.text() }; }
-  const title = d.title || 'Job Site Inventory';
+  const title = d.title || 'SiteStash';
   const scope = self.registration.scope;
   e.waitUntil((async () => {
     await self.registration.showNotification(title, {

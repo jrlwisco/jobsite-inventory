@@ -60,7 +60,7 @@
 
   function setHeader(title, back, showAcct) {
     titleEl.textContent = title;
-    document.title = title === 'Inventory' ? 'Job Site Inventory' : title + ' - Inventory';
+    document.title = title === 'SiteStash' ? 'SiteStash' : title + ' - SiteStash';
     if (back) { backBtn.hidden = false; backTarget = back; } else backBtn.hidden = true;
     if (showAcct !== false && S.user && !S.user.mustChangePassword) {
       acctBtn.hidden = false;
@@ -354,7 +354,7 @@
     app.innerHTML = `
       <div class="auth-wrap">
         <img class="auth-logo" src="icons/icon-192.png" alt="">
-        <h2>Job Site Inventory</h2>
+        <h2>SiteStash</h2>
         <form id="loginForm" class="form" novalidate>
           <div class="field"><label for="l-user">Username</label>
             <input id="l-user" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="60" enterkeyhint="next"></div>
@@ -443,7 +443,7 @@
 
   // ---------- home ----------
   async function renderHome() {
-    setHeader('Inventory', null);
+    setHeader('SiteStash', null);
     app.innerHTML = `
       <p class="hello">Signed in as <b>${esc(S.user.name)}</b> <span class="role-tag ${S.user.role}">${isAdmin() ? 'Admin' : 'Crew'}</span></p>
       ${isAdmin() ? '<div id="needsOkBanner"></div>' : ''}
