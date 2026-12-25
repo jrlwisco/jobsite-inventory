@@ -269,6 +269,38 @@ function openDb(dataDir) {
       db.pragma('user_version = 7');
     })();
   }
+  if (db.pragma('user_version', { simple: true }) < 8) {
+    // v2.8: Shop Tools (check out / check in). Additive only: new columns with safe defaults and one new table.
+    // Nothing existing is dropped, rebuilt or changed.
+    db.transaction(() => {
+      const cols = db.prepare('PRAGMA table_info(items)').all().map(c => c.name);
+      const add = (name, def) => { if (!cols.includes(name)) db.exec(`ALTER TABLE items ADD COLUMN ${name} ${def}`); };
+      add('is_shop_tool', 'INTEGER NOT NULL DEFAULT 0');
+      add('home_location', "TEXT NOT NULL DEFAULT ''");
+      add('checked_out_by', 'INTEGER');
+      add('checked_out_by_name', "TEXT NOT NULL DEFAULT ''");
+      add('checked_out_at', 'INTEGER');
+      add('checkout_location', "TEXT NOT NULL DEFAULT ''");
+      add('checkout_note', "TEXT NOT NULL DEFAULT ''");
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS tool_checkouts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          item_id TEXT NOT NULL,
+          checked_out_by INTEGER,
+          checked_out_by_name TEXT NOT NULL,
+          checkout_location TEXT NOT NULL,
+          checkout_note TEXT NOT NULL DEFAULT '',
+          checked_out_at INTEGER NOT NULL,
+          checked_in_by INTEGER,
+          checked_in_by_name TEXT,
+          checked_in_at INTEGER,
+          checkin_note TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS tool_checkouts_item ON tool_checkouts(item_id, checked_out_at);
+      `);
+      db.pragma('user_version = 8');
+    })();
+  }
   return db;
 }
 module.exports = { openDb };

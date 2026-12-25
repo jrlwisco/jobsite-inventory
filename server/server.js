@@ -305,6 +305,7 @@ function itemOut(r) {
     photoUrl: r.photo ? 'api/photos/' + r.photo : '', thumbUrl: r.thumb ? 'api/photos/' + r.thumb : '',
     createdAt: r.created_at, createdByName: r.created_by_name || '', updatedAt: r.updated_at, updatedByName: r.updated_by_name || '',
     ...cats.materialOut(r),
+    ...(r.type === 'tool' ? shopOut(r) : {}),
     ...(r.type === 'equipment' ? {
       meterUnit: r.meter_unit || 'hours', meterValue: r.meter_value, meterUpdatedAt: r.meter_updated_at, meterUpdatedByName: r.meter_updated_by_name || '',
       repairStatus: repairStatusOf(r.id)
@@ -312,6 +313,26 @@ function itemOut(r) {
   };
 }
 const TYPES = ['material', 'tool', 'equipment'];
+// v2.8 Shop Tools
+function shopOut(r) {
+  return {
+    isShopTool: !!r.is_shop_tool,
+    homeLocation: r.home_location || '',
+    checkedOut: !!r.checked_out_at,
+    checkedOutBy: r.checked_out_by ?? null,
+    checkedOutByName: r.checked_out_by_name || '',
+    checkedOutAt: r.checked_out_at || null,
+    checkoutLocation: r.checkout_location || '',
+    checkoutNote: r.checkout_note || ''
+  };
+}
+const asBool = v => v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
+function checkoutOut(c) {
+  return {
+    id: c.id, checkedOutByName: c.checked_out_by_name, checkoutLocation: c.checkout_location, checkoutNote: c.checkout_note || '',
+    checkedOutAt: c.checked_out_at, checkedInByName: c.checked_in_by_name || '', checkedInAt: c.checked_in_at || null, checkinNote: c.checkin_note || ''
+  };
+}
 // Worst open repair request decides the badge: down > requested > in progress.
 function repairStatusOf(itemId) {
   const rows = db.prepare("SELECT urgency, status FROM repair_requests WHERE item_id = ? AND status IN ('open','in_progress')").all(itemId);
@@ -382,6 +403,8 @@ function eventText(e, snap, d) {
   const line = `${snap.name}${cat} — Qty ${qtyText(snap.quantity, snap.unit)}${len}${where}`;
   switch (e.kind) {
     case 'add': return { title: `${e.actor_name} added a ${what}`, body: line };
+    case 'checkout': return { title: `${e.actor_name} checked out a tool`, body: `${snap.name} — to ${d.location || snap.location || ''}` };
+    case 'checkin': return { title: `${e.actor_name} checked a tool back in`, body: `${snap.name} — back at ${d.location || snap.location || 'Shop'}` };
     case 'delete': return { title: `${e.actor_name} deleted a ${what}`, body: line };
     case 'restore': return { title: `${e.actor_name} restored a ${what}`, body: line };
     case 'qty': return d.field === 'length'
@@ -429,7 +452,11 @@ app.get('/api/items', auth, (req, res) => {
 app.get('/api/items/:id', auth, (req, res) => {
   const r = getItem(req.params.id);
   if (!r) throw new HttpError(404, 'That item was not found. It may have been deleted.');
-  res.json({ item: itemOut(r) });
+  const out = { item: itemOut(r) };
+  if (r.type === 'tool' && r.is_shop_tool) {
+    out.checkouts = db.prepare('SELECT * FROM tool_checkouts WHERE item_id = ? ORDER BY checked_out_at DESC, id DESC LIMIT 100').all(r.id).map(checkoutOut);
+  }
+  res.json(out);
 });
 
 app.post('/api/items', auth, (req, res) => {
@@ -445,6 +472,10 @@ app.post('/api/items', auth, (req, res) => {
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, v.type, v.name, v.quantity, v.location, v.description, files.photo, files.thumb, t, req.user.name, t, req.user.id, req.user.name, v.meterUnit);
       cats.applyMaterial(id, mx);
       if (meter !== null) addReading(id, meter, v.meterUnit, req.user, null);
+      if (v.type === 'tool' && asBool(req.body.isShopTool)) {
+        const home = str(req.body.homeLocation, { max: 120, label: 'Shop location' }) || v.location || 'Shop';
+        db.prepare("UPDATE items SET is_shop_tool = 1, home_location = ?, location = CASE WHEN location = '' THEN ? ELSE location END WHERE id = ?").run(home, home, id);
+      }
     })();
   } catch (e) { removePhotoFiles(files.photo, files.thumb); throw e; }
   const row = getItem(id);
@@ -456,6 +487,9 @@ app.put('/api/items/:id', auth, (req, res) => {
   const old = getItem(req.params.id);
   if (!old) throw new HttpError(404, 'That item was not found. It may have been deleted.');
   const v = readItemBody({ ...req.body, type: old.type });
+  if (old.type === 'tool' && old.checked_out_at && req.body.isShopTool !== undefined && !asBool(req.body.isShopTool)) {
+    throw new HttpError(409, 'This tool is checked out. Check it back in before taking it out of the Shop section.');
+  }
   let photo = old.photo, thumb = old.thumb;
   if (req.body.photo) ({ photo, thumb } = savePhotos(req.body.photo, req.body.thumb));
   else if (req.body.removePhoto) { photo = null; thumb = null; }
@@ -471,6 +505,27 @@ app.put('/api/items/:id', auth, (req, res) => {
   db.prepare(`UPDATE items SET name=?, quantity=?, location=?, description=?, photo=?, thumb=?, updated_at=?, updated_by=?, updated_by_name=?, meter_unit=COALESCE(?, meter_unit) WHERE id=?`)
     .run(v.name, v.quantity, v.location, v.description, photo, thumb, now(), req.user.id, req.user.name, v.meterUnit, old.id);
   cats.applyMaterial(old.id, mx);
+  if (old.type === 'tool') {
+    const cur = getItem(old.id);
+    const wantShop = req.body.isShopTool === undefined ? !!cur.is_shop_tool : asBool(req.body.isShopTool);
+    if (cur.checked_out_at) {
+      if (!wantShop) throw new HttpError(409, 'This tool is checked out. Check it back in before taking it out of the Shop section.');
+      // While out on a jobsite, the Location box is where it is now; keep the checkout record in step.
+      if (v.location && v.location !== cur.checkout_location) {
+        db.prepare('UPDATE items SET checkout_location = ? WHERE id = ?').run(v.location, cur.id);
+        db.prepare('UPDATE tool_checkouts SET checkout_location = ? WHERE item_id = ? AND checked_in_at IS NULL').run(v.location, cur.id);
+      } else if (!v.location) {
+        db.prepare('UPDATE items SET location = ? WHERE id = ?').run(cur.checkout_location, cur.id);
+      }
+    } else if (wantShop) {
+      const home = str(req.body.homeLocation, { max: 120, label: 'Shop location' }) || v.location || cur.home_location || 'Shop';
+      db.prepare("UPDATE items SET is_shop_tool = 1, home_location = ?, location = CASE WHEN location = '' THEN ? ELSE location END WHERE id = ?").run(home, home, cur.id);
+      if (!cur.is_shop_tool) changes.push('moved into the Shop section');
+    } else if (cur.is_shop_tool) {
+      db.prepare('UPDATE items SET is_shop_tool = 0 WHERE id = ?').run(cur.id);
+      changes.push('taken out of the Shop section');
+    }
+  }
   if (photo !== old.photo) removePhotoFiles(old.photo, old.thumb);
   const row = getItem(old.id);
   if (changes.length) recordEvent('edit', row, req.user, { changes });
@@ -487,6 +542,61 @@ app.post('/api/items/:id/adjust', auth, (req, res) => {
     .run(delta, now(), req.user.id, req.user.name, old.id);
   const row = getItem(old.id);
   if (row.quantity !== old.quantity) recordEvent('qty', row, req.user, { from: old.quantity, to: row.quantity });
+  res.json({ item: itemOut(row) });
+});
+
+// ---------- v2.8 Shop Tools: check out / check in ----------
+function shopTool(id) {
+  const it = getItem(id);
+  if (!it) throw new HttpError(404, 'That tool was not found. It may have been deleted.');
+  if (it.type !== 'tool') throw bad('Only tools can be checked out.');
+  return it;
+}
+app.post('/api/items/:id/checkout', auth, (req, res) => {
+  const location = str(req.body.location, { max: 120, label: 'Where will this tool be' });
+  if (!location) throw bad('Please say where this tool will be.');
+  const note = str(req.body.note, { max: 300, label: 'Note' });
+  const it = shopTool(req.params.id);
+  const t = now();
+  db.transaction(() => {
+    const cur = getItem(it.id);
+    if (cur.checked_out_at) throw new HttpError(409, (cur.name || 'This tool') + ' is already checked out' + (cur.checkout_location ? ' at ' + cur.checkout_location : '') + (cur.checked_out_by_name ? ' (by ' + cur.checked_out_by_name + ')' : '') + '.');
+    const home = cur.home_location || cur.location || 'Shop';
+    db.prepare(`UPDATE items SET is_shop_tool = 1, home_location = ?, checked_out_by = ?, checked_out_by_name = ?, checked_out_at = ?,
+      checkout_location = ?, checkout_note = ?, location = ?, updated_at = ?, updated_by = ?, updated_by_name = ? WHERE id = ?`)
+      .run(home, req.user.id, req.user.name, t, location, note, location, t, req.user.id, req.user.name, cur.id);
+    db.prepare('INSERT INTO tool_checkouts (item_id, checked_out_by, checked_out_by_name, checkout_location, checkout_note, checked_out_at) VALUES (?,?,?,?,?,?)')
+      .run(cur.id, req.user.id, req.user.name, location, note, t);
+  })();
+  const row = getItem(it.id);
+  recordEvent('checkout', row, req.user, { location, note, home: row.home_location });
+  res.json({ item: itemOut(row) });
+});
+app.post('/api/items/:id/checkin', auth, (req, res) => {
+  const note = str(req.body && req.body.note, { max: 300, label: 'Note' });
+  const back = str(req.body && req.body.location, { max: 120, label: 'Location' });
+  const it = shopTool(req.params.id);
+  const t = now();
+  let from = '';
+  db.transaction(() => {
+    const cur = getItem(it.id);
+    if (!cur.checked_out_at) throw new HttpError(409, (cur.name || 'This tool') + ' is not checked out.');
+    from = cur.checkout_location || '';
+    const home = back || cur.home_location || 'Shop';
+    db.prepare(`UPDATE items SET checked_out_by = NULL, checked_out_by_name = '', checked_out_at = NULL, checkout_location = '', checkout_note = '',
+      home_location = ?, location = ?, updated_at = ?, updated_by = ?, updated_by_name = ? WHERE id = ?`)
+      .run(home, home, t, req.user.id, req.user.name, cur.id);
+    const open = db.prepare('SELECT id FROM tool_checkouts WHERE item_id = ? AND checked_in_at IS NULL ORDER BY id DESC').all(cur.id);
+    if (open.length) {
+      db.prepare('UPDATE tool_checkouts SET checked_in_by = ?, checked_in_by_name = ?, checked_in_at = ?, checkin_note = ? WHERE item_id = ? AND checked_in_at IS NULL')
+        .run(req.user.id, req.user.name, t, note, cur.id);
+    } else {
+      db.prepare('INSERT INTO tool_checkouts (item_id, checked_out_by_name, checkout_location, checked_out_at, checked_in_by, checked_in_by_name, checked_in_at, checkin_note) VALUES (?,?,?,?,?,?,?,?)')
+        .run(cur.id, cur.checked_out_by_name || '', from, cur.checked_out_at, req.user.id, req.user.name, t, note);
+    }
+  })();
+  const row = getItem(it.id);
+  recordEvent('checkin', row, req.user, { from, location: row.location, note });
   res.json({ item: itemOut(row) });
 });
 
@@ -518,7 +628,7 @@ function purgeDeleted() {
     for (const rr of db.prepare('SELECT photo, thumb FROM repair_requests WHERE item_id = ?').all(r.id)) removePhotoFiles(rr.photo, rr.thumb);
     db.transaction(() => {
       db.prepare('DELETE FROM record_audit WHERE record_id IN (SELECT id FROM maint_records WHERE item_id = ?)').run(r.id);
-      ['maint_records', 'meter_readings', 'change_requests', 'repair_requests'].forEach(tb => db.prepare(`DELETE FROM ${tb} WHERE item_id = ?`).run(r.id));
+      ['maint_records', 'meter_readings', 'change_requests', 'repair_requests', 'tool_checkouts'].forEach(tb => db.prepare(`DELETE FROM ${tb} WHERE item_id = ?`).run(r.id));
       db.prepare('DELETE FROM items WHERE id = ?').run(r.id);
     })();
     removePhotoFiles(r.photo, r.thumb);
@@ -692,7 +802,8 @@ app.get('/api/backup', adminOnly, (req, res) => {
     photo: photoToDataUrl(r.photo), thumb: photoToDataUrl(r.thumb),
     createdAt: r.created_at, createdByName: r.created_by_name, updatedAt: r.updated_at, updatedByName: r.updated_by_name,
     meterUnit: r.meter_unit, meterValue: r.meter_value, meterUpdatedAt: r.meter_updated_at, meterUpdatedByName: r.meter_updated_by_name,
-    ...(r.type === 'material' ? { categoryId: r.category_id, unit: r.unit || 'each', extra: cats.parseExtra(r.extra) } : {})
+    ...(r.type === 'material' ? { categoryId: r.category_id, unit: r.unit || 'each', extra: cats.parseExtra(r.extra) } : {}),
+    ...(r.type === 'tool' ? { isShopTool: !!r.is_shop_tool, homeLocation: r.home_location || '' } : {})
   }));
   const users = db.prepare('SELECT * FROM users').all().map(u => ({
     username: u.username, name: u.name, role: u.role, disabled: !!u.disabled, passwordHash: u.password_hash, createdAt: u.created_at
@@ -731,6 +842,11 @@ app.post('/api/restore', adminOnly, (req, res) => {
             isV1 ? byName : (str(raw.createdByName, { max: 60 }) || byName), updated, byName,
             v.meterUnit, mv, mv !== null ? (Number(raw.meterUpdatedAt) || updated) : null, mv !== null ? (str(raw.meterUpdatedByName, { max: 60 }) || byName) : null);
         cats.applyMaterial(id, cats.readMaterial(isV1 ? {} : raw, v.type, null));
+        if (v.type === 'tool' && raw.isShopTool !== undefined) {
+          const cur = getAnyItem(id);
+          if (!cur.checked_out_at) db.prepare('UPDATE items SET is_shop_tool = ?, home_location = ? WHERE id = ?')
+            .run(asBool(raw.isShopTool) ? 1 : 0, str(raw.homeLocation, { max: 120, label: 'Shop location' }) || cur.home_location || '', id);
+        }
         if (old) removePhotoFiles(old.photo, old.thumb);
         items++;
       } catch (e) { if (e instanceof HttpError) skipped++; else throw e; }

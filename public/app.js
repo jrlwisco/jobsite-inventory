@@ -247,7 +247,7 @@
   function matches(item, query) {
     const words = String(query || '').toLowerCase().trim().split(/\s+/).filter(Boolean);
     if (!words.length) return true;
-    const hay = [item.name, fmtQty(item.quantity), item.location, item.description,
+    const hay = [item.name, fmtQty(item.quantity), item.location, item.description, item.checkedOutByName || '', item.homeLocation || '',
       item.meterValue != null ? fmtQty(item.meterValue) : '', item.repairStatus ? 'repair needs repair ' + item.repairStatus.level.replace('_', ' ') : '',
       item.categoryName || '', (item.categoryId && catById(item.categoryId) && catById(item.categoryId).parentId && catById(catById(item.categoryId).parentId)) ? catById(catById(item.categoryId).parentId).name : '', item.unit && item.unit !== 'each' ? qtyText(item) : '',
       item.extra && item.extra.length != null ? lenText(item.extra) + ' ' + fmtQty(item.extra.length) + (item.extra.lengthUnit || 'ft') : '',
@@ -298,6 +298,7 @@
         ${t.key === 'equipment' ? `${statusBadge(item.repairStatus)}
           <span class="card-qty">${ICONS.gauge}<b>${item.meterValue != null ? fmtMeter(item.meterValue, item.meterUnit) : 'No ' + item.meterUnit + ' yet'}</b></span>`
           : `<span class="card-qty">Qty: <b>${esc(mat ? qtyText(item) : fmtQty(item.quantity))}</b></span>`}
+        ${item.isShopTool ? `<span class="card-shop">${shopPillHTML(item)}${item.checkedOut && item.checkedOutByName ? `<span class="card-shop-by">by ${esc(item.checkedOutByName)}</span>` : ''}</span>` : ''}
         ${item.location ? `<span class="card-loc">${ICONS.pin}${esc(item.location)}</span>` : ''}
       </div></a></li>`;
   }
@@ -861,6 +862,7 @@
       { label: cat.name }
     ]) : '';
     app.innerHTML = `
+      ${t.key === 'tool' ? '<div id="toolsTabs">' + toolsTabsHTML('all', []) + '</div>' : ''}
       ${crumb}
       ${cat ? `<h2 class="cat-title"><span aria-hidden="true">${esc(cat.icon)}</span> ${esc(cat.name)}</h2>` : ''}
       <a class="btn btn-primary btn-wide ${t.key}" href="${addHref}">${ICONS.plus}<span>Add ${cat ? 'to ' + esc(cat.name) : t.one}</span></a>
@@ -891,6 +893,7 @@
     async function load() {
       const r = await api('GET', 'items?type=' + t.key);
       r.items.forEach(i => itemCache.set(i.id, i));
+      const tt = app.querySelector('#toolsTabs'); if (tt) tt.innerHTML = toolsTabsHTML('all', r.items);
       items = sortItems(cat ? r.items.filter(i => i.categoryId === cat.id) : r.items);
       const locs = [...new Set(items.map(i => (i.location || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
       if (st.loc && !locs.includes(st.loc)) st.loc = '';
@@ -917,15 +920,24 @@
   async function renderDetail(t, id) {
     if (t.key === 'equipment') return renderEquipmentDetail(t, id);
     setHeader(t.one, '#/' + t.path);
-    let item;
-    try { item = await fetchItem(id); }
-    catch (ex) { if (ex.status === 404) { itemCache.delete(id); app.innerHTML = notFound(t); return; } throw ex; }
+    let item, checkouts = [];
+    try {
+      const full = await api('GET', 'items/' + encodeURIComponent(id));
+      item = full.item; checkouts = full.checkouts || []; itemCache.set(item.id, item);
+    }
+    catch (ex) {
+      if (ex.status === 404) { itemCache.delete(id); app.innerHTML = notFound(t); return; }
+      if (ex.status === 0 && itemCache.has(id)) item = itemCache.get(id); // offline: show the last-seen copy
+      else throw ex;
+    }
     if (item.type !== t.key) { app.innerHTML = notFound(t); return; }
     const mat = t.key === 'material';
     if (mat && !S.cats) await loadCats().catch(() => {});
     const cat = mat ? (catById(item.categoryId) || otherCat()) : null;
-    const listHref = mat ? catPath(item.categoryId) : '#/' + t.path;
+    const listHref = mat ? catPath(item.categoryId) : (t.key === 'tool' && item.isShopTool ? '#/tools/shop' : '#/' + t.path);
     if (mat) setHeader(t.one, listHref);
+    if (t.key === 'tool' && item.isShopTool) setHeader('Shop Tool', '#/tools/shop');
+    const shopParts = t.key === 'tool' ? shopDetailParts(item, checkouts) : { top: '', bottom: '' };
     const defs = S.fieldDefs || {};
     const specs = mat ? Object.keys(defs).filter(k => defs[k].kind === 'choice' && item.extra && item.extra[k]) : [];
     const hasLen = mat && cat.fields.includes('length');
@@ -933,6 +945,7 @@
       return item.updatedByName ? `Updated by <b>${esc(item.updatedByName)}</b>, ${esc(fmtWhen(item.updatedAt))}` : `Updated ${esc(fmtWhen(item.updatedAt))}`;
     }
     app.innerHTML = `
+      ${shopParts.top}
       <article class="detail">
         ${item.photoUrl ? `<img class="detail-photo" src="${esc(item.photoUrl)}" alt="Photo of ${esc(item.name)}">` :
           `<div class="detail-photo photo-empty ${t.key}">${mat ? `<span class="cat-photo" aria-hidden="true">${esc(cat.icon)}</span>` : ICONS[t.key]}<span>No photo</span></div>`}
@@ -967,7 +980,9 @@
             ${canDelete() ? '<button type="button" class="btn btn-danger" id="delBtn">Delete</button>' : ''}
           </div>
         </div>
-      </article>`;
+      </article>
+      ${shopParts.bottom}`;
+    if (shopParts.top) wireShopButtons(app, () => item, () => renderDetail(t, id));
     const dp = app.querySelector('img.detail-photo');
     if (dp && item.thumbUrl) dp.addEventListener('error', () => { if (!dp.dataset.fb) { dp.dataset.fb = 1; dp.src = item.thumbUrl; } });
     const out = app.querySelector('#qtyOut');
@@ -997,7 +1012,7 @@
       try { await api('DELETE', 'items/' + encodeURIComponent(item.id)); itemCache.delete(item.id); toast('Deleted'); go(listHref); }
       catch (ex) { alert(ex.message); }
     });
-    pageRefresh = async () => { if (document.getElementById('modal').hidden && !app.querySelector('#lenDelta:focus')) await renderDetail(t, id); };
+    pageRefresh = async () => { const sm = document.getElementById('shopModal'); if (document.getElementById('modal').hidden && (!sm || sm.hidden) && !app.querySelector('#lenDelta:focus')) await renderDetail(t, id); };
   }
   function notFound(t) {
     return `<div class="empty"><p>That item was not found. It may have been deleted.</p>
@@ -1065,6 +1080,11 @@
     setHeader(editing ? 'Edit ' + t.one : 'Add ' + t.one, editing ? `#/${t.path}/${encodeURIComponent(id)}` : formBack);
     const data = { photoPreview: item ? item.photoUrl : '', newPhoto: null, removePhoto: false };
     const v = item || { name: '', quantity: 1, location: '', description: '', meterUnit: 'hours' };
+    const fromShop = t.key === 'tool' && !editing && query.shop === '1';
+    if (fromShop && !v.location) v.location = 'Shop';
+    const shopChecked = t.key === 'tool' && (editing ? !!item.isShopTool : fromShop);
+    if (fromShop) setHeader('Add Shop Tool', '#/tools/shop');
+    else if (editing && t.key === 'tool' && item.isShopTool) setHeader('Edit Shop Tool', `#/tools/${encodeURIComponent(id)}`);
     app.innerHTML = `
       <form class="form" id="itemForm" novalidate>
         ${mat ? `<div class="field"><label for="f-cat">Category</label>
@@ -1097,6 +1117,11 @@
             placeholder="e.g. Truck 2, Shop, Smith job" value="${esc(v.location)}">
           <datalist id="locList"></datalist>
         </div>
+        ${t.key === 'tool' ? `<div class="field shop-check-field">
+          <label class="check shop-check"><input type="checkbox" id="f-shop" ${shopChecked ? 'checked' : ''} ${editing && item.checkedOut ? 'disabled' : ''}>
+            <span>Keep in Shop section <span class="hint">(check out / check in)</span></span></label>
+          ${editing && item.checkedOut ? `<p class="hint shop-check-hint">This tool is checked out at <b>${esc(item.checkoutLocation)}</b>. Check it back in before taking it out of the Shop section.</p>` : ''}
+        </div>` : ''}
         <div class="field">
           <span class="label">Photo</span>
           <div class="photo-box" id="photoBox"></div>
@@ -1173,6 +1198,7 @@
         body.extra = readExtras(extraBox);
         if (body.extra.length !== undefined && !(parseFloat(body.extra.length) >= 0)) { showError(form.querySelector('#saveErr'), 'Length must be a number.'); return; }
       }
+      if (t.key === 'tool') { const fs = form.querySelector('#f-shop'); if (fs) body.isShopTool = fs.checked; }
       if (t.key === 'equipment') {
         body.meterUnit = form.querySelector('input[name=unit]:checked').value;
         const fm = form.querySelector('#f-meter'); if (fm && fm.value !== '') body.meterValue = fm.value;
@@ -1184,7 +1210,7 @@
         try {
           const r = editing ? await api('PUT', 'items/' + encodeURIComponent(item.id), body) : await api('POST', 'items', body);
           toast('Saved');
-          go(editing ? `#/${t.path}/${encodeURIComponent(r.item.id)}` : (mat ? catPath(r.item.categoryId) : '#/' + t.path));
+          go(editing ? `#/${t.path}/${encodeURIComponent(r.item.id)}` : (mat ? catPath(r.item.categoryId) : (t.key === 'tool' && r.item.isShopTool ? '#/tools/shop' : '#/' + t.path)));
         } catch (ex) { showError(saveErr, ex.message + (ex.status === 0 ? ' Your typing is kept on this screen.' : '')); }
       });
     });
@@ -1994,7 +2020,7 @@
   // ---------- notifications (admins) ----------
   const KIND_LABEL = { add: 'Added', delete: 'Deleted', restore: 'Restored', edit: 'Edited', qty: 'Quantity',
     approval: 'Approval needed', repair: 'Repair request', meter_low: 'Meter lower than before', record: 'Record added',
-    record_edit: 'Record changed', request_result: 'Answer', repair_status: 'Repair update' };
+    record_edit: 'Record changed', request_result: 'Answer', repair_status: 'Repair update', checkout: 'Checked out', checkin: 'Checked in' };
   const NEW_KINDS = ['approval', 'repair', 'meter_low', 'record', 'record_edit', 'request_result', 'repair_status'];
   function notifHTML(n) {
     const t = TYPES[n.itemType] || TYPES.material;
@@ -2010,6 +2036,8 @@
       if (n.kind === 'qty' && d.field === 'length') { text = `${who} changed the length of ${name}`; line2 = `Length ${fmtQty(d.from)} → <b>${fmtQty(d.to)} ${esc(d.unit || 'ft')}</b>`; }
       else if (n.kind === 'qty') line2 = `Qty ${fmtQty(d.from)} → <b>${fmtQty(d.to)}${u}</b>`;
       else if (n.kind === 'edit') line2 = esc((d.changes || []).join(', '));
+      else if (n.kind === 'checkout') { text = `${who} checked out ${name}`; line2 = `To <b>${esc(d.location || '')}</b>` + (d.note ? ` — “${esc(d.note)}”` : ''); }
+      else if (n.kind === 'checkin') { text = `${who} checked ${name} back in`; line2 = `Back at <b>${esc(d.location || 'Shop')}</b>` + (d.from ? ` (was at ${esc(d.from)})` : ''); }
       else line2 = `Qty ${fmtQty(sn.quantity)}${u}${sn.length != null ? ` — Length ${fmtQty(sn.length)} ${esc(sn.lengthUnit || 'ft')}` : ''}${sn.location ? ' — ' + esc(sn.location) : ''}`;
       if (sn.categoryName) line2 = `<span class="notif-cat">${esc(sn.categoryName)}</span> ${line2}`;
     } else if (n.kind === 'approval') {
@@ -2171,6 +2199,278 @@
     });
   }
 
+
+  // ---------- v2.8 Shop Tools: check out / check in ----------
+  const shopState = { filter: 'all', q: '' };
+  ICONS.shop = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 9.5 12 3l9 6.5V11H3V9.5zM5 12h14v9H5v-9zm3 2v5h3v-5H8zm5 0v5h3v-5h-3z"/></svg>';
+  function toolsTabsHTML(active, tools) {
+    const shop = (tools || []).filter(i => i.isShopTool);
+    const out = shop.filter(i => i.checkedOut).length;
+    return `<nav class="shop-tabs" aria-label="Tools sections">
+      <a class="shop-tab ${active === 'all' ? 'on' : ''}" href="#/tools" ${active === 'all' ? 'aria-current="page"' : ''}>${ICONS.tool}<span>All Tools</span></a>
+      <a class="shop-tab ${active === 'shop' ? 'on' : ''}" href="#/tools/shop" ${active === 'shop' ? 'aria-current="page"' : ''}>${ICONS.shop}<span>Shop Tools</span>${shop.length ? `<span class="shop-tab-count">${shop.length}</span>` : ''}${out ? `<span class="shop-tab-out">${out} out</span>` : ''}</a>
+    </nav>`;
+  }
+  function fmtDayShort(ts) {
+    const d = new Date(ts), o = { month: 'short', day: 'numeric' };
+    if (d.getFullYear() !== new Date().getFullYear()) o.year = 'numeric';
+    return d.toLocaleDateString(undefined, o);
+  }
+  function outSinceText(ts) {
+    if (!ts) return '';
+    const days = Math.floor((Date.now() - ts) / 86400000);
+    const dur = days <= 0 ? 'today' : days === 1 ? '1 day out' : days + ' days out';
+    return 'Out since ' + fmtDayShort(ts) + (days > 0 ? ' · ' + dur : ' · today');
+  }
+  function shopPillHTML(item, big) {
+    return item.checkedOut
+      ? `<span class="shop-pill out ${big ? 'big' : ''}">Out on site</span>`
+      : `<span class="shop-pill in ${big ? 'big' : ''}">At the Shop</span>`;
+  }
+  function shopInfoHTML(item) {
+    if (item.checkedOut) {
+      return `<span class="shop-where">${ICONS.pin}<b>${esc(item.checkoutLocation || item.location || 'On site')}</b></span>
+        <span class="shop-meta">${ICONS.person}${esc(item.checkedOutByName || 'Someone')}</span>
+        <span class="shop-meta">${esc(outSinceText(item.checkedOutAt))}</span>
+        ${item.checkoutNote ? `<span class="shop-note">“${esc(item.checkoutNote)}”</span>` : ''}`;
+    }
+    return `<span class="shop-where shop-home">${ICONS.shop}<span>Home: <b>${esc(item.homeLocation || item.location || 'Shop')}</b></span></span>`;
+  }
+  function shopActionBtnHTML(item, big) {
+    return item.checkedOut
+      ? `<button type="button" class="btn shop-btn shop-in ${big ? 'btn-wide' : ''}" data-checkin="${esc(item.id)}">Check Back In</button>`
+      : `<button type="button" class="btn shop-btn shop-out ${big ? 'btn-wide' : ''}" data-checkout="${esc(item.id)}">Check Out</button>`;
+  }
+  function shopCardHTML(item) {
+    const thumb = item.thumbUrl
+      ? `<img class="thumb" src="${esc(item.thumbUrl)}" alt="" loading="lazy">`
+      : `<div class="thumb thumb-empty tool" aria-hidden="true">${ICONS.tool}</div>`;
+    return `<li class="shop-card ${item.checkedOut ? 'is-out' : 'is-in'}">
+      <a class="shop-card-main" href="#/tools/${encodeURIComponent(item.id)}">
+        ${thumb}
+        <div class="card-body">
+          <span class="card-name">${esc(item.name) || '(no name)'}</span>
+          ${shopPillHTML(item)}
+          ${shopInfoHTML(item)}
+        </div>
+      </a>
+      <div class="shop-card-actions">${shopActionBtnHTML(item)}</div>
+    </li>`;
+  }
+
+  // Modal for checkout (asks where) and check-in (confirm return).
+  function shopModalEl() {
+    let m = document.getElementById('shopModal');
+    if (m) return m;
+    m = document.createElement('div');
+    m.id = 'shopModal'; m.className = 'modal'; m.hidden = true;
+    m.innerHTML = `<div class="modal-box shop-modal-box" role="dialog" aria-modal="true" aria-labelledby="shopModalTitle">
+      <h2 id="shopModalTitle" class="shop-modal-title"></h2>
+      <div id="shopModalBody"></div>
+      <p class="error" id="shopModalErr" role="alert" hidden></p>
+      <div class="modal-actions">
+        <button type="button" id="shopModalCancel" class="btn btn-light">Cancel</button>
+        <button type="button" id="shopModalOk" class="btn shop-btn"></button>
+      </div>
+    </div>`;
+    document.body.appendChild(m);
+    return m;
+  }
+  async function knownLocations() {
+    try {
+      const r = await api('GET', 'items');
+      const set = new Set();
+      r.items.forEach(i => [i.location, i.checkoutLocation, i.homeLocation].forEach(l => { l = (l || '').trim(); if (l) set.add(l); }));
+      return [...set].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    } catch (e) { return []; }
+  }
+  function openShopModal(opts) {
+    return new Promise(resolve => {
+      const m = shopModalEl();
+      m.querySelector('#shopModalTitle').textContent = opts.title;
+      m.querySelector('#shopModalBody').innerHTML = opts.body;
+      const ok = m.querySelector('#shopModalOk'), cancel = m.querySelector('#shopModalCancel'), err = m.querySelector('#shopModalErr');
+      ok.textContent = opts.okLabel; ok.className = 'btn shop-btn ' + (opts.okClass || 'shop-out');
+      err.hidden = true; err.textContent = '';
+      m.hidden = false;
+      const done = v => { m.hidden = true; ok.onclick = cancel.onclick = m.onclick = null; m.onkeydown = null; resolve(v); };
+      cancel.onclick = () => done(null);
+      m.onclick = e => { if (e.target === m) done(null); };
+      m.onkeydown = e => { if (e.key === 'Escape') done(null); };
+      ok.onclick = () => {
+        const v = opts.read ? opts.read(m, err) : true;
+        if (v === false) return;
+        done(v);
+      };
+      if (opts.afterOpen) opts.afterOpen(m, ok);
+    });
+  }
+  async function checkoutTool(item) {
+    const locs = await knownLocations();
+    const chips = locs.filter(l => l.toLowerCase() !== (item.homeLocation || 'shop').toLowerCase()).slice(0, 8);
+    const res = await openShopModal({
+      title: 'Check out ' + item.name,
+      okLabel: 'Check Out', okClass: 'shop-out',
+      body: `<div class="field">
+          <label for="shopLoc">Where will this tool be? <span class="req">(required)</span></label>
+          <input id="shopLoc" type="text" maxlength="120" list="shopLocList" autocomplete="off" autocapitalize="sentences" placeholder="e.g. Oak St Bridge, Smith job">
+          <datalist id="shopLocList">${locs.map(l => `<option value="${esc(l)}">`).join('')}</datalist>
+          ${chips.length ? `<div class="shop-loc-chips" aria-label="Pick a location">${chips.map(l => `<button type="button" class="shop-loc-chip" data-loc="${esc(l)}">${esc(l)}</button>`).join('')}</div>` : ''}
+        </div>
+        <div class="field">
+          <label for="shopNote">Note <span class="hint">optional — truck, crew, etc.</span></label>
+          <input id="shopNote" type="text" maxlength="300" autocomplete="off" autocapitalize="sentences" placeholder="e.g. With Mike's crew">
+        </div>`,
+      afterOpen(m, ok) {
+        const inp = m.querySelector('#shopLoc');
+        m.querySelectorAll('.shop-loc-chip').forEach(b => b.addEventListener('click', () => { inp.value = b.dataset.loc; inp.focus(); }));
+        m.querySelector('#shopModalBody').onkeydown = e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); ok.click(); } };
+        setTimeout(() => { if (window.matchMedia('(pointer: fine)').matches) inp.focus(); }, 50);
+      },
+      read(m, err) {
+        const location = m.querySelector('#shopLoc').value.trim();
+        if (!location) { err.textContent = 'Please say where this tool will be.'; err.hidden = false; m.querySelector('#shopLoc').focus(); return false; }
+        return { location, note: m.querySelector('#shopNote').value.trim() };
+      }
+    });
+    if (!res) return null;
+    try {
+      const r = await api('POST', 'items/' + encodeURIComponent(item.id) + '/checkout', res);
+      itemCache.set(r.item.id, r.item);
+      toast('Checked out to ' + res.location);
+      return r.item;
+    } catch (ex) { alert(ex.message); return null; }
+  }
+  async function checkinTool(item) {
+    const home = item.homeLocation || 'Shop';
+    const res = await openShopModal({
+      title: 'Check back in',
+      okLabel: 'Check Back In', okClass: 'shop-in',
+      body: `<p class="shop-modal-text">Return <b>${esc(item.name)}</b> to <b>${esc(home)}</b>?</p>
+        ${item.checkoutLocation ? `<p class="shop-modal-sub">It is out at ${esc(item.checkoutLocation)}${item.checkedOutByName ? ', checked out by ' + esc(item.checkedOutByName) : ''}.</p>` : ''}
+        <div class="field">
+          <label for="shopBackLoc">Back to <span class="hint">change only if it goes somewhere else</span></label>
+          <input id="shopBackLoc" type="text" maxlength="120" autocomplete="off" autocapitalize="sentences" value="${esc(home)}">
+        </div>`,
+      read(m) { return { location: m.querySelector('#shopBackLoc').value.trim() }; }
+    });
+    if (!res) return null;
+    try {
+      const r = await api('POST', 'items/' + encodeURIComponent(item.id) + '/checkin', res.location ? { location: res.location } : {});
+      itemCache.set(r.item.id, r.item);
+      toast('Checked back in to ' + (r.item.location || 'Shop'));
+      return r.item;
+    } catch (ex) { alert(ex.message); return null; }
+  }
+  function wireShopButtons(root, findItem, onDone) {
+    root.querySelectorAll('[data-checkout]').forEach(b => b.addEventListener('click', async e => {
+      e.preventDefault();
+      const it = findItem(b.dataset.checkout); if (!it) return;
+      const r = await checkoutTool(it); if (r) await onDone();
+    }));
+    root.querySelectorAll('[data-checkin]').forEach(b => b.addEventListener('click', async e => {
+      e.preventDefault();
+      const it = findItem(b.dataset.checkin); if (!it) return;
+      const r = await checkinTool(it); if (r) await onDone();
+    }));
+  }
+
+  async function renderShopTools() {
+    setHeader('Shop Tools', '#/');
+    app.innerHTML = `
+      <div id="shopTabs">${toolsTabsHTML('shop', [])}</div>
+      <a class="btn btn-primary btn-wide tool" href="#/tools/new?shop=1">${ICONS.plus}<span>Add Shop Tool</span></a>
+      <div class="shop-summary" id="shopSummary"></div>
+      <div class="shop-filters" role="group" aria-label="Show">
+        <button type="button" class="shop-filter" data-f="all">All</button>
+        <button type="button" class="shop-filter" data-f="in">At Shop</button>
+        <button type="button" class="shop-filter" data-f="out">Checked Out</button>
+      </div>
+      ${searchBoxHTML('shopSearch', 'Search shop tools', shopState.q)}
+      <div class="count-row"><p class="result-count" id="shopCount">Loading...</p>
+        <button type="button" class="btn btn-light btn-small" id="refreshBtn">${ICONS.refresh}<span>Refresh</span></button></div>
+      <ul class="cards shop-cards" id="shopList"></ul>
+      <div class="empty" id="shopEmpty" hidden></div>`;
+    let tools = [], items = [];
+    const list = app.querySelector('#shopList');
+    function update() {
+      const shop = items.filter(i => i.isShopTool);
+      const nOut = shop.filter(i => i.checkedOut).length, nIn = shop.length - nOut;
+      app.querySelector('#shopTabs').innerHTML = toolsTabsHTML('shop', tools);
+      app.querySelector('#shopSummary').innerHTML = shop.length
+        ? `<span class="shop-sum in"><b>${nIn}</b> at the shop</span><span class="shop-sum out"><b>${nOut}</b> checked out</span>` : '';
+      app.querySelectorAll('.shop-filter').forEach(b => {
+        const f = b.dataset.f, n = f === 'all' ? shop.length : f === 'in' ? nIn : nOut;
+        b.classList.toggle('on', shopState.filter === f);
+        b.setAttribute('aria-pressed', shopState.filter === f ? 'true' : 'false');
+        b.innerHTML = `${f === 'all' ? 'All' : f === 'in' ? 'At Shop' : 'Checked Out'} <span class="shop-filter-n">${n}</span>`;
+      });
+      let found = shop.filter(i => matches(i, shopState.q));
+      if (shopState.filter === 'in') found = found.filter(i => !i.checkedOut);
+      if (shopState.filter === 'out') found = found.filter(i => i.checkedOut);
+      // Checked-out tools first so what is out on a site is easy to spot, then by name.
+      found = sortItems(found.slice()).sort((a, b) => (b.checkedOut ? 1 : 0) - (a.checkedOut ? 1 : 0));
+      list.innerHTML = found.map(shopCardHTML).join('');
+      const empty = app.querySelector('#shopEmpty');
+      empty.hidden = found.length > 0;
+      if (!shop.length) empty.innerHTML = `<div class="empty-icon tool">${ICONS.shop}</div><p>No shop tools yet.</p>
+        <p>Tap <b>Add Shop Tool</b> to add tools that live at the shop and go out to jobsites.</p>
+        <p class="muted">Already have the tool in Tools? Open it, tap <b>Edit</b>, and check <b>Keep in Shop section</b>.</p>`;
+      else if (!found.length) empty.innerHTML = `<p>${shopState.q.trim() ? 'Nothing found. Try a different word.' : shopState.filter === 'out' ? 'No shop tools are checked out right now.' : 'All shop tools are checked out right now.'}</p>`;
+      app.querySelector('#shopCount').textContent = !shop.length ? '' : found.length === shop.length ? `${shop.length} shop ${shop.length === 1 ? 'tool' : 'tools'}` : `Showing ${found.length} of ${shop.length}`;
+      wireShopButtons(list, id => items.find(i => i.id === id), load);
+    }
+    async function load() {
+      const r = await api('GET', 'items?type=tool');
+      tools = r.items; items = r.items;
+      r.items.forEach(i => itemCache.set(i.id, i));
+      update();
+    }
+    app.querySelectorAll('.shop-filter').forEach(b => b.addEventListener('click', () => { shopState.filter = b.dataset.f; update(); }));
+    wireSearch(app, 'shopSearch', q => { shopState.q = q; update(); });
+    app.querySelector('#refreshBtn').addEventListener('click', e => withBusy(e.currentTarget, async () => {
+      try { await load(); toast('Up to date'); } catch (ex) { toast(ex.message); }
+    }));
+    pageRefresh = async () => { const m = document.getElementById('shopModal'); if (m && !m.hidden) return; await load(); };
+    await load();
+  }
+
+  function shopDetailParts(item, checkouts) {
+    if (!item.isShopTool) return { top: '', bottom: '' };
+    const banner = item.checkedOut
+      ? `<section class="shop-banner out">
+          ${shopPillHTML(item, true)}
+          <p class="shop-banner-where">${ICONS.pin}<span>At <b>${esc(item.checkoutLocation || item.location)}</b></span></p>
+          <p class="shop-banner-meta">Checked out by <b>${esc(item.checkedOutByName || 'Someone')}</b> · ${esc(outSinceText(item.checkedOutAt))}</p>
+          ${item.checkoutNote ? `<p class="shop-banner-meta">Note: “${esc(item.checkoutNote)}”</p>` : ''}
+          <p class="shop-banner-meta">Home: ${esc(item.homeLocation || 'Shop')}</p>
+        </section>`
+      : `<section class="shop-banner in">
+          ${shopPillHTML(item, true)}
+          <p class="shop-banner-where">${ICONS.shop}<span>At <b>${esc(item.location || item.homeLocation || 'Shop')}</b></span></p>
+          <p class="shop-banner-meta">Ready to check out to a jobsite.</p>
+        </section>`;
+    const hist = (checkouts || []).length
+      ? `<ul class="shop-history">${checkouts.map(c => `<li class="shop-hist ${c.checkedInAt ? '' : 'open'}">
+          <p class="shop-hist-where">${ICONS.pin}<b>${esc(c.checkoutLocation)}</b></p>
+          <p class="shop-hist-line">Out: ${esc(fmtWhen(c.checkedOutAt))} · by ${esc(c.checkedOutByName || 'Someone')}</p>
+          ${c.checkoutNote ? `<p class="shop-hist-line">Note: “${esc(c.checkoutNote)}”</p>` : ''}
+          ${c.checkedInAt
+            ? `<p class="shop-hist-line">Back: ${esc(fmtWhen(c.checkedInAt))}${c.checkedInByName ? ' · by ' + esc(c.checkedInByName) : ''}</p>`
+            : `<p class="shop-hist-line shop-hist-open">Still out</p>`}
+          ${c.checkinNote ? `<p class="shop-hist-line">Return note: “${esc(c.checkinNote)}”</p>` : ''}
+        </li>`).join('')}</ul>`
+      : `<p class="muted">No check-outs yet.</p>`;
+    return {
+      top: `<div class="shop-detail" id="shopDetail">
+        <div class="shop-detail-head"><a href="#/tools/shop">${ICONS.shop}<span>Shop Tool</span></a></div>
+        ${banner}
+        ${shopActionBtnHTML(item, true)}
+      </div>`,
+      bottom: `<section class="shop-hist-sec"><h3 class="shop-hist-title">Check-out history</h3>${hist}</section>`
+    };
+  }
+
   // ---------- router ----------
   let renderSeq = 0, booted = false;
   async function route() {
@@ -2217,6 +2517,8 @@
         if (!parts[1]) await renderPeople();
         else if (parts[1] === 'new') renderAddPerson();
         else await renderPerson(parts[1]);
+      } else if (parts[0] === 'tools' && parts[1] === 'shop' && parts.length === 2) {
+        await renderShopTools();
       } else if (byPath[parts[0]]) {
         const t = byPath[parts[0]];
         if (parts.length === 1) await renderList(t);
