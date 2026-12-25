@@ -309,7 +309,7 @@
   function renderSetup() {
     setHeader('Welcome', null, false);
     if (S.setupLocalOnly) {
-      app.innerHTML = `<div class="auth-wrap"><img class="auth-logo" src="icons/icon-192.png" alt="">
+      app.innerHTML = `<div class="auth-wrap"><img class="auth-logo" src="icons/icon-192.png?v=252" alt="">
         <h2>Almost ready</h2>
         <p>The boss needs to create the admin account first, <b>on the computer that runs the inventory</b>.</p>
         <p>Then come back here and sign in.</p>
@@ -319,7 +319,7 @@
     }
     app.innerHTML = `
       <div class="auth-wrap">
-        <img class="auth-logo" src="icons/icon-192.png" alt="">
+        <img class="auth-logo" src="icons/icon-192.png?v=252" alt="">
         <h2>Set up your inventory</h2>
         <p>Create the <b>admin</b> account. This is the boss account that can add crew members. You only do this once.</p>
         <form id="setupForm" class="form" novalidate>
@@ -353,7 +353,7 @@
     setHeader('Sign in', null, false);
     app.innerHTML = `
       <div class="auth-wrap">
-        <img class="auth-logo" src="icons/icon-192.png" alt="">
+        <img class="auth-logo" src="icons/icon-192.png?v=252" alt="">
         <h2>SiteStash</h2>
         <form id="loginForm" class="form" novalidate>
           <div class="field"><label for="l-user">Username</label>
