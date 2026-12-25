@@ -6,6 +6,7 @@ const Database = require('better-sqlite3');
 function openDb(dataDir) {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(path.join(dataDir, 'photos'), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, 'chat'), { recursive: true });
   const db = new Database(path.join(dataDir, 'inventory.db'));
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
@@ -299,6 +300,34 @@ function openDb(dataDir) {
         CREATE INDEX IF NOT EXISTS tool_checkouts_item ON tool_checkouts(item_id, checked_out_at);
       `);
       db.pragma('user_version = 8');
+    })();
+  }
+  if (db.pragma('user_version', { simple: true }) < 9) {
+    // v2.9: Company Chat (automatic Everyone group chat + 1-on-1 DMs + media). Additive only: new tables, nothing existing changed.
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS chat_messages (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          thread_key TEXT NOT NULL,
+          sender_id INTEGER NOT NULL,
+          sender_name TEXT NOT NULL,
+          body TEXT NOT NULL DEFAULT '',
+          media_type TEXT NOT NULL DEFAULT '',
+          media_path TEXT NOT NULL DEFAULT '',
+          media_mime TEXT NOT NULL DEFAULT '',
+          media_duration_sec INTEGER,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS chat_messages_thread_id ON chat_messages(thread_key, id);
+        CREATE TABLE IF NOT EXISTS chat_reads (
+          user_id INTEGER NOT NULL,
+          thread_key TEXT NOT NULL,
+          last_read_message_id INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (user_id, thread_key)
+        );
+      `);
+      db.pragma('user_version = 9');
     })();
   }
   return db;

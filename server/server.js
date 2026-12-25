@@ -185,8 +185,8 @@ app.use((req, res, next) => {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
     'X-Frame-Options': 'DENY',
-    'Permissions-Policy': 'geolocation=(), microphone=()',
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    'Permissions-Policy': 'geolocation=(), microphone=(self)',
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
   });
   if (isSecure(req)) res.set('Strict-Transport-Security', 'max-age=15552000');
   next();
@@ -206,13 +206,14 @@ app.use('/api', (req, res, next) => {
     const site = req.get('sec-fetch-site');
     if (site && site !== 'same-origin' && site !== 'none') return res.status(403).json({ error: 'Request blocked.' });
   }
-  if (req.method !== 'DELETE' && !req.is('application/json')) return res.status(415).json({ error: 'Expected JSON.' });
+  const isChatUpload = req.method === 'POST' && req.path === '/chat/upload';
+  if (req.method !== 'DELETE' && !isChatUpload && !req.is('application/json')) return res.status(415).json({ error: 'Expected JSON.' });
   next();
 });
 
 const jsonSmall = express.json({ limit: '8mb' });
 const jsonBig = express.json({ limit: process.env.MAX_RESTORE_SIZE || '500mb' });
-app.use('/api', (req, res, next) => (req.path === '/restore' ? jsonBig : jsonSmall)(req, res, next));
+app.use('/api', (req, res, next) => (req.method === 'POST' && req.path === '/chat/upload') ? next() : (req.path === '/restore' ? jsonBig : jsonSmall)(req, res, next));
 
 app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); req.user = loadSession(req, res); next(); });
 
@@ -234,6 +235,7 @@ app.get('/api/state', (req, res) => {
   res.json({
     setupNeeded: userCount() === 0, setupCodeRequired: !!SETUP_CODE, setupLocalOnly: SETUP_LOCAL_ONLY && !isLocalRequest(req), user: publicUser(req.user), settings: settingsObj(),
     unread: req.user && !req.user.mustChangePassword ? unreadCount(req.user.id) : 0,
+    chatUnread: req.user && !req.user.mustChangePassword ? chat.chatUnreadCount(req.user.id) : 0,
     inbox: req.user && req.user.role === 'admin' && !req.user.mustChangePassword ? inboxCounts() : null,
     ...(req.user ? { categories: cats.catsForUser(req.user.id), fieldDefs: cats.FIELD_DEFS, units: cats.UNITS, icons: cats.ICONS } : {})
   });
@@ -677,7 +679,7 @@ function refStatusOf(e) {
   }
   return null;
 }
-app.get('/api/notifications/unread', auth, (req, res) => res.json({ unread: unreadCount(req.user.id) }));
+app.get('/api/notifications/unread', auth, (req, res) => res.json({ unread: unreadCount(req.user.id), chatUnread: chat.chatUnreadCount(req.user.id) }));
 app.post('/api/notifications/read', auth, (req, res) => {
   if (req.body.all) {
     const max = (db.prepare('SELECT MAX(id) m FROM events').get().m) || 0;
@@ -877,6 +879,8 @@ const equipment = require('./equipment')({
 const { addReading, meterNum, inboxCounts } = equipment;
 // ---------- material categories, units, extra fields (wire length, gauge, ...) ----------
 const cats = require('./categories')({ app, db, auth, adminOnly, str, bad, HttpError, now, getItem, itemOut, recordEvent, fmtNum });
+// ---------- company chat (Everyone group + 1-on-1 DMs + media) ----------
+const chat = require('./chat')({ app, db, auth, str, bad, HttpError, now, DATA_DIR, webpush });
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
