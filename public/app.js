@@ -862,7 +862,7 @@
       { label: cat.name }
     ]) : '';
     app.innerHTML = `
-      ${t.key === 'tool' ? '<div id="toolsTabs">' + toolsTabsHTML('all', []) + '</div>' : ''}
+      ${SHOP_KINDS.includes(t.key) ? '<div id="toolsTabs">' + toolsTabsHTML('all', [], t) + '</div>' : ''}
       ${crumb}
       ${cat ? `<h2 class="cat-title"><span aria-hidden="true">${esc(cat.icon)}</span> ${esc(cat.name)}</h2>` : ''}
       <a class="btn btn-primary btn-wide ${t.key}" href="${addHref}">${ICONS.plus}<span>Add ${cat ? 'to ' + esc(cat.name) : t.one}</span></a>
@@ -893,7 +893,7 @@
     async function load() {
       const r = await api('GET', 'items?type=' + t.key);
       r.items.forEach(i => itemCache.set(i.id, i));
-      const tt = app.querySelector('#toolsTabs'); if (tt) tt.innerHTML = toolsTabsHTML('all', r.items);
+      const tt = app.querySelector('#toolsTabs'); if (tt) tt.innerHTML = toolsTabsHTML('all', r.items, t);
       items = sortItems(cat ? r.items.filter(i => i.categoryId === cat.id) : r.items);
       const locs = [...new Set(items.map(i => (i.location || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
       if (st.loc && !locs.includes(st.loc)) st.loc = '';
@@ -1074,17 +1074,18 @@
       const first = childrenOf(startCat.id).find(c => !c.hidden) || otherCat();
       startCat = first;
     }
+    const fromShopLater = SHOP_KINDS.includes(t.key) && !editing && query.shop === '1';
     const formBack = mat
       ? (editing ? `#/${t.path}/${encodeURIComponent(id)}` : (query.cat ? (catById(query.cat) && isParentCat(catById(query.cat)) ? parentPath(query.cat) : catPath(startCat.id)) : '#/materials'))
-      : '#/' + t.path;
+      : (fromShopLater ? '#/' + t.path + '/shop' : '#/' + t.path);
     setHeader(editing ? 'Edit ' + t.one : 'Add ' + t.one, editing ? `#/${t.path}/${encodeURIComponent(id)}` : formBack);
     const data = { photoPreview: item ? item.photoUrl : '', newPhoto: null, removePhoto: false };
     const v = item || { name: '', quantity: 1, location: '', description: '', meterUnit: 'hours' };
-    const fromShop = t.key === 'tool' && !editing && query.shop === '1';
+    const fromShop = SHOP_KINDS.includes(t.key) && !editing && query.shop === '1';
     if (fromShop && !v.location) v.location = 'Shop';
-    const shopChecked = t.key === 'tool' && (editing ? !!item.isShopTool : fromShop);
-    if (fromShop) setHeader('Add Shop Tool', '#/tools/shop');
-    else if (editing && t.key === 'tool' && item.isShopTool) setHeader('Edit Shop Tool', `#/tools/${encodeURIComponent(id)}`);
+    const shopChecked = SHOP_KINDS.includes(t.key) && (editing ? !!item.isShopTool : fromShop);
+    if (fromShop) setHeader('Add Shop ' + t.one, '#/' + t.path + '/shop');
+    else if (editing && SHOP_KINDS.includes(t.key) && item.isShopTool) setHeader("Edit Shop " + t.one, `#/${t.path}/${encodeURIComponent(id)}`);
     app.innerHTML = `
       <form class="form" id="itemForm" novalidate>
         ${mat ? `<div class="field"><label for="f-cat">Category</label>
@@ -1117,10 +1118,10 @@
             placeholder="e.g. Truck 2, Shop, Smith job" value="${esc(v.location)}">
           <datalist id="locList"></datalist>
         </div>
-        ${t.key === 'tool' ? `<div class="field shop-check-field">
+        ${SHOP_KINDS.includes(t.key) ? `<div class="field shop-check-field">
           <label class="check shop-check"><input type="checkbox" id="f-shop" ${shopChecked ? 'checked' : ''} ${editing && item.checkedOut ? 'disabled' : ''}>
             <span>Keep in Shop section <span class="hint">(check out / check in)</span></span></label>
-          ${editing && item.checkedOut ? `<p class="hint shop-check-hint">This tool is checked out at <b>${esc(item.checkoutLocation)}</b>. Check it back in before taking it out of the Shop section.</p>` : ''}
+          ${editing && item.checkedOut ? `<p class="hint shop-check-hint">This ${t.key === 'equipment' ? 'equipment' : 'tool'} is checked out at <b>${esc(item.checkoutLocation)}</b>. Check it back in before taking it out of the Shop section.</p>` : ''}
         </div>` : ''}
         <div class="field">
           <span class="label">Photo</span>
@@ -1198,7 +1199,7 @@
         body.extra = readExtras(extraBox);
         if (body.extra.length !== undefined && !(parseFloat(body.extra.length) >= 0)) { showError(form.querySelector('#saveErr'), 'Length must be a number.'); return; }
       }
-      if (t.key === 'tool') { const fs = form.querySelector('#f-shop'); if (fs) body.isShopTool = fs.checked; }
+      if (SHOP_KINDS.includes(t.key)) { const fs = form.querySelector('#f-shop'); if (fs) body.isShopTool = fs.checked; }
       if (t.key === 'equipment') {
         body.meterUnit = form.querySelector('input[name=unit]:checked').value;
         const fm = form.querySelector('#f-meter'); if (fm && fm.value !== '') body.meterValue = fm.value;
@@ -1210,7 +1211,7 @@
         try {
           const r = editing ? await api('PUT', 'items/' + encodeURIComponent(item.id), body) : await api('POST', 'items', body);
           toast('Saved');
-          go(editing ? `#/${t.path}/${encodeURIComponent(r.item.id)}` : (mat ? catPath(r.item.categoryId) : (t.key === 'tool' && r.item.isShopTool ? '#/tools/shop' : '#/' + t.path)));
+          go(editing ? `#/${t.path}/${encodeURIComponent(r.item.id)}` : (mat ? catPath(r.item.categoryId) : (SHOP_KINDS.includes(t.key) && r.item.isShopTool ? '#/' + t.path + '/shop' : '#/' + t.path)));
         } catch (ex) { showError(saveErr, ex.message + (ex.status === 0 ? ' Your typing is kept on this screen.' : '')); }
       });
     });
@@ -1584,9 +1585,15 @@
 
   async function renderEquipmentDetail(t, id) {
     setHeader('Equipment', '#/equipment');
-    let item;
-    try { item = await fetchItem(id); }
-    catch (ex) { if (ex.status === 404) { itemCache.delete(id); app.innerHTML = notFound(t); return; } throw ex; }
+    let item, checkouts = [];
+    try {
+      const full = await api('GET', 'items/' + encodeURIComponent(id));
+      item = full.item; checkouts = full.checkouts || []; itemCache.set(item.id, item);
+    } catch (ex) {
+      if (ex.status === 404) { itemCache.delete(id); app.innerHTML = notFound(t); return; }
+      if (ex.status === 0 && itemCache.has(id)) item = itemCache.get(id); // offline: last-seen copy
+      else throw ex;
+    }
     if (item.type !== 'equipment') { app.innerHTML = notFound(t); return; }
     let log = { readings: [], records: [], repairs: [] };
     try { log = await api('GET', `equipment/${encodeURIComponent(id)}/log`); } catch (ex) { if (ex.status !== 0) throw ex; }
@@ -1594,7 +1601,10 @@
     const open = log.repairs.filter(r => r.status === 'open' || r.status === 'in_progress');
     const closed = log.repairs.filter(r => !(r.status === 'open' || r.status === 'in_progress'));
     const base = `#/equipment/${encodeURIComponent(item.id)}`;
+    if (item.isShopTool) setHeader('Shop Equipment', '#/equipment/shop');
+    const shopParts = shopDetailParts(item, checkouts);
     app.innerHTML = `
+      ${shopParts.top}
       <article class="detail eq-detail">
         ${item.photoUrl ? `<img class="detail-photo" src="${esc(item.photoUrl)}" alt="Photo of ${esc(item.name)}">` :
           `<div class="detail-photo photo-empty equipment">${ICONS.equipment}<span>No photo</span></div>`}
@@ -1632,6 +1642,7 @@
         ${!isAdmin() && log.records.length ? `<p class="hint">${ICONS.lock} Saved entries are locked. Use “Ask to change” and the boss will approve it.</p>` : ''}
       </section>
       ${closed.length ? `<details class="panel"><summary class="sum-big">Past repair requests (${closed.length})</summary>${closed.map(r => repairCardHTML(r)).join('')}</details>` : ''}
+      ${shopParts.bottom}
       <div class="action-row">
         <a class="btn btn-primary equipment" href="${base}/edit">Edit</a>
         <button type="button" class="btn btn-danger" id="delBtn">Delete</button>
@@ -1641,6 +1652,7 @@
       try { const r = await api('POST', `items/${encodeURIComponent(item.id)}/adjust`, { delta: Number(b.dataset.step) }); item = r.item; out.textContent = fmtQty(item.quantity); toast('Quantity saved: ' + fmtQty(item.quantity)); }
       catch (ex) { toast(ex.message); }
     }));
+    if (shopParts.top) wireShopButtons(app, () => item, () => renderEquipmentDetail(t, id));
     wireRepairButtons(app, () => renderEquipmentDetail(t, id));
     app.querySelectorAll('[data-del-rec]').forEach(b => b.addEventListener('click', async () => {
       if (!(await confirmBox('Delete this record entry? It stays in the history as deleted.', 'Delete'))) return;
@@ -1651,7 +1663,7 @@
       try { await api('DELETE', 'items/' + encodeURIComponent(item.id)); itemCache.delete(item.id); toast('Deleted'); go('#/equipment'); }
       catch (ex) { alert(ex.message); }
     });
-    pageRefresh = async () => { if (document.getElementById('modal').hidden && !app.querySelector('.rc-note:focus')) await renderEquipmentDetail(t, id); };
+    pageRefresh = async () => { const sm = document.getElementById('shopModal'); if (document.getElementById('modal').hidden && (!sm || sm.hidden) && !app.querySelector('.rc-note:focus')) await renderEquipmentDetail(t, id); };
   }
 
   async function loadEquipment(id) {
@@ -2201,14 +2213,17 @@
 
 
   // ---------- v2.8 Shop Tools: check out / check in ----------
-  const shopState = { filter: 'all', q: '' };
+  const SHOP_KINDS = ['tool', 'equipment'];
+  const shopState = { tool: { filter: 'all', q: '' }, equipment: { filter: 'all', q: '' } };
   ICONS.shop = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 9.5 12 3l9 6.5V11H3V9.5zM5 12h14v9H5v-9zm3 2v5h3v-5H8zm5 0v5h3v-5h-3z"/></svg>';
-  function toolsTabsHTML(active, tools) {
+  function toolsTabsHTML(active, tools, t) {
+    t = t || TYPES.tool;
+    const eq = t.key === 'equipment';
     const shop = (tools || []).filter(i => i.isShopTool);
     const out = shop.filter(i => i.checkedOut).length;
-    return `<nav class="shop-tabs" aria-label="Tools sections">
-      <a class="shop-tab ${active === 'all' ? 'on' : ''}" href="#/tools" ${active === 'all' ? 'aria-current="page"' : ''}>${ICONS.tool}<span>All Tools</span></a>
-      <a class="shop-tab ${active === 'shop' ? 'on' : ''}" href="#/tools/shop" ${active === 'shop' ? 'aria-current="page"' : ''}>${ICONS.shop}<span>Shop Tools</span>${shop.length ? `<span class="shop-tab-count">${shop.length}</span>` : ''}${out ? `<span class="shop-tab-out">${out} out</span>` : ''}</a>
+    return `<nav class="shop-tabs" aria-label="${eq ? 'Equipment' : 'Tools'} sections">
+      <a class="shop-tab ${active === 'all' ? 'on' : ''}" href="#/${t.path}" ${active === 'all' ? 'aria-current="page"' : ''}>${ICONS[t.key]}<span>All ${t.many}</span></a>
+      <a class="shop-tab ${active === 'shop' ? 'on' : ''}" href="#/${t.path}/shop" ${active === 'shop' ? 'aria-current="page"' : ''}>${ICONS.shop}<span>Shop ${t.many}</span>${shop.length ? `<span class="shop-tab-count">${shop.length}</span>` : ''}${out ? `<span class="shop-tab-out">${out} out</span>` : ''}</a>
     </nav>`;
   }
   function fmtDayShort(ts) {
@@ -2244,14 +2259,16 @@
   function shopCardHTML(item) {
     const thumb = item.thumbUrl
       ? `<img class="thumb" src="${esc(item.thumbUrl)}" alt="" loading="lazy">`
-      : `<div class="thumb thumb-empty tool" aria-hidden="true">${ICONS.tool}</div>`;
+      : `<div class="thumb thumb-empty ${item.type}" aria-hidden="true">${ICONS[item.type] || ICONS.tool}</div>`;
+    const eq = item.type === 'equipment';
     return `<li class="shop-card ${item.checkedOut ? 'is-out' : 'is-in'}">
-      <a class="shop-card-main" href="#/tools/${encodeURIComponent(item.id)}">
+      <a class="shop-card-main" href="#/${eq ? 'equipment' : 'tools'}/${encodeURIComponent(item.id)}">
         ${thumb}
         <div class="card-body">
           <span class="card-name">${esc(item.name) || '(no name)'}</span>
           ${shopPillHTML(item)}
           ${shopInfoHTML(item)}
+          ${eq ? `<span class="card-qty shop-meter">${ICONS.gauge}<b>${item.meterValue != null ? fmtMeter(item.meterValue, item.meterUnit) : 'No ' + (item.meterUnit || 'hours') + ' yet'}</b></span>${statusBadge(item.repairStatus)}` : ''}
         </div>
       </a>
       <div class="shop-card-actions">${shopActionBtnHTML(item)}</div>
@@ -2312,14 +2329,14 @@
       title: 'Check out ' + item.name,
       okLabel: 'Check Out', okClass: 'shop-out',
       body: `<div class="field">
-          <label for="shopLoc">Where will this tool be? <span class="req">(required)</span></label>
+          <label for="shopLoc">Where will this ${item.type === 'equipment' ? 'equipment' : 'tool'} be? <span class="req">(required)</span></label>
           <input id="shopLoc" type="text" maxlength="120" list="shopLocList" autocomplete="off" autocapitalize="sentences" placeholder="e.g. Oak St Bridge, Smith job">
           <datalist id="shopLocList">${locs.map(l => `<option value="${esc(l)}">`).join('')}</datalist>
           ${chips.length ? `<div class="shop-loc-chips" aria-label="Pick a location">${chips.map(l => `<button type="button" class="shop-loc-chip" data-loc="${esc(l)}">${esc(l)}</button>`).join('')}</div>` : ''}
         </div>
         <div class="field">
-          <label for="shopNote">Note <span class="hint">optional — truck, crew, etc.</span></label>
-          <input id="shopNote" type="text" maxlength="300" autocomplete="off" autocapitalize="sentences" placeholder="e.g. With Mike's crew">
+          <label for="shopNote">Note <span class="hint">${item.type === 'equipment' ? 'optional — operator, trailer, crew, etc.' : 'optional — truck, crew, etc.'}</span></label>
+          <input id="shopNote" type="text" maxlength="300" autocomplete="off" autocapitalize="sentences" placeholder="${item.type === 'equipment' ? 'e.g. Operator: Mike' : "e.g. With Mike's crew"}">
         </div>`,
       afterOpen(m, ok) {
         const inp = m.querySelector('#shopLoc');
@@ -2329,7 +2346,7 @@
       },
       read(m, err) {
         const location = m.querySelector('#shopLoc').value.trim();
-        if (!location) { err.textContent = 'Please say where this tool will be.'; err.hidden = false; m.querySelector('#shopLoc').focus(); return false; }
+        if (!location) { err.textContent = 'Please say where this ' + (item.type === 'equipment' ? 'equipment' : 'tool') + ' will be.'; err.hidden = false; m.querySelector('#shopLoc').focus(); return false; }
         return { location, note: m.querySelector('#shopNote').value.trim() };
       }
     });
@@ -2375,18 +2392,21 @@
     }));
   }
 
-  async function renderShopTools() {
-    setHeader('Shop Tools', '#/');
+  async function renderShopTools(t) {
+    t = t || TYPES.tool;
+    const st = shopState[t.key];
+    const one = t.key === 'equipment' ? 'Equipment' : 'Tool', many = t.key === 'equipment' ? 'equipment' : 'tools';
+    setHeader('Shop ' + t.many, '#/');
     app.innerHTML = `
-      <div id="shopTabs">${toolsTabsHTML('shop', [])}</div>
-      <a class="btn btn-primary btn-wide tool" href="#/tools/new?shop=1">${ICONS.plus}<span>Add Shop Tool</span></a>
+      <div id="shopTabs">${toolsTabsHTML('shop', [], t)}</div>
+      <a class="btn btn-primary btn-wide ${t.key}" href="#/${t.path}/new?shop=1">${ICONS.plus}<span>Add Shop ${one}</span></a>
       <div class="shop-summary" id="shopSummary"></div>
       <div class="shop-filters" role="group" aria-label="Show">
         <button type="button" class="shop-filter" data-f="all">All</button>
         <button type="button" class="shop-filter" data-f="in">At Shop</button>
         <button type="button" class="shop-filter" data-f="out">Checked Out</button>
       </div>
-      ${searchBoxHTML('shopSearch', 'Search shop tools', shopState.q)}
+      ${searchBoxHTML('shopSearch', 'Search shop ' + many, st.q)}
       <div class="count-row"><p class="result-count" id="shopCount">Loading...</p>
         <button type="button" class="btn btn-light btn-small" id="refreshBtn">${ICONS.refresh}<span>Refresh</span></button></div>
       <ul class="cards shop-cards" id="shopList"></ul>
@@ -2396,38 +2416,38 @@
     function update() {
       const shop = items.filter(i => i.isShopTool);
       const nOut = shop.filter(i => i.checkedOut).length, nIn = shop.length - nOut;
-      app.querySelector('#shopTabs').innerHTML = toolsTabsHTML('shop', tools);
+      app.querySelector('#shopTabs').innerHTML = toolsTabsHTML('shop', tools, t);
       app.querySelector('#shopSummary').innerHTML = shop.length
         ? `<span class="shop-sum in"><b>${nIn}</b> at the shop</span><span class="shop-sum out"><b>${nOut}</b> checked out</span>` : '';
       app.querySelectorAll('.shop-filter').forEach(b => {
         const f = b.dataset.f, n = f === 'all' ? shop.length : f === 'in' ? nIn : nOut;
-        b.classList.toggle('on', shopState.filter === f);
-        b.setAttribute('aria-pressed', shopState.filter === f ? 'true' : 'false');
+        b.classList.toggle('on', st.filter === f);
+        b.setAttribute('aria-pressed', st.filter === f ? 'true' : 'false');
         b.innerHTML = `${f === 'all' ? 'All' : f === 'in' ? 'At Shop' : 'Checked Out'} <span class="shop-filter-n">${n}</span>`;
       });
-      let found = shop.filter(i => matches(i, shopState.q));
-      if (shopState.filter === 'in') found = found.filter(i => !i.checkedOut);
-      if (shopState.filter === 'out') found = found.filter(i => i.checkedOut);
+      let found = shop.filter(i => matches(i, st.q));
+      if (st.filter === 'in') found = found.filter(i => !i.checkedOut);
+      if (st.filter === 'out') found = found.filter(i => i.checkedOut);
       // Checked-out tools first so what is out on a site is easy to spot, then by name.
       found = sortItems(found.slice()).sort((a, b) => (b.checkedOut ? 1 : 0) - (a.checkedOut ? 1 : 0));
       list.innerHTML = found.map(shopCardHTML).join('');
       const empty = app.querySelector('#shopEmpty');
       empty.hidden = found.length > 0;
-      if (!shop.length) empty.innerHTML = `<div class="empty-icon tool">${ICONS.shop}</div><p>No shop tools yet.</p>
-        <p>Tap <b>Add Shop Tool</b> to add tools that live at the shop and go out to jobsites.</p>
-        <p class="muted">Already have the tool in Tools? Open it, tap <b>Edit</b>, and check <b>Keep in Shop section</b>.</p>`;
-      else if (!found.length) empty.innerHTML = `<p>${shopState.q.trim() ? 'Nothing found. Try a different word.' : shopState.filter === 'out' ? 'No shop tools are checked out right now.' : 'All shop tools are checked out right now.'}</p>`;
-      app.querySelector('#shopCount').textContent = !shop.length ? '' : found.length === shop.length ? `${shop.length} shop ${shop.length === 1 ? 'tool' : 'tools'}` : `Showing ${found.length} of ${shop.length}`;
+      if (!shop.length) empty.innerHTML = `<div class="empty-icon ${t.key}">${ICONS.shop}</div><p>No shop ${many} yet.</p>
+        <p>Tap <b>Add Shop ${one}</b> to add ${many} that live at the shop and go out to jobsites.</p>
+        <p class="muted">Already have the ${t.key === 'equipment' ? 'machine' : 'tool'} in ${t.many}? Open it, tap <b>Edit</b>, and check <b>Keep in Shop section</b>.</p>`;
+      else if (!found.length) empty.innerHTML = `<p>${st.q.trim() ? 'Nothing found. Try a different word.' : st.filter === 'out' ? 'No shop ' + many + ' are checked out right now.' : 'All shop ' + many + ' are checked out right now.'}</p>`;
+      app.querySelector('#shopCount').textContent = !shop.length ? '' : found.length === shop.length ? `${shop.length} shop ${shop.length === 1 ? one.toLowerCase() : many}` : `Showing ${found.length} of ${shop.length}`;
       wireShopButtons(list, id => items.find(i => i.id === id), load);
     }
     async function load() {
-      const r = await api('GET', 'items?type=tool');
+      const r = await api('GET', 'items?type=' + t.key);
       tools = r.items; items = r.items;
       r.items.forEach(i => itemCache.set(i.id, i));
       update();
     }
-    app.querySelectorAll('.shop-filter').forEach(b => b.addEventListener('click', () => { shopState.filter = b.dataset.f; update(); }));
-    wireSearch(app, 'shopSearch', q => { shopState.q = q; update(); });
+    app.querySelectorAll('.shop-filter').forEach(b => b.addEventListener('click', () => { st.filter = b.dataset.f; update(); }));
+    wireSearch(app, 'shopSearch', q => { st.q = q; update(); });
     app.querySelector('#refreshBtn').addEventListener('click', e => withBusy(e.currentTarget, async () => {
       try { await load(); toast('Up to date'); } catch (ex) { toast(ex.message); }
     }));
@@ -2463,7 +2483,7 @@
       : `<p class="muted">No check-outs yet.</p>`;
     return {
       top: `<div class="shop-detail" id="shopDetail">
-        <div class="shop-detail-head"><a href="#/tools/shop">${ICONS.shop}<span>Shop Tool</span></a></div>
+        <div class="shop-detail-head"><a href="#/${item.type === 'equipment' ? 'equipment' : 'tools'}/shop">${ICONS.shop}<span>Shop ${item.type === 'equipment' ? 'Equipment' : 'Tool'}</span></a></div>
         ${banner}
         ${shopActionBtnHTML(item, true)}
       </div>`,
@@ -2517,8 +2537,8 @@
         if (!parts[1]) await renderPeople();
         else if (parts[1] === 'new') renderAddPerson();
         else await renderPerson(parts[1]);
-      } else if (parts[0] === 'tools' && parts[1] === 'shop' && parts.length === 2) {
-        await renderShopTools();
+      } else if ((parts[0] === 'tools' || parts[0] === 'equipment') && parts[1] === 'shop' && parts.length === 2) {
+        await renderShopTools(byPath[parts[0]]);
       } else if (byPath[parts[0]]) {
         const t = byPath[parts[0]];
         if (parts.length === 1) await renderList(t);

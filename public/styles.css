@@ -1305,3 +1305,7 @@ html[data-theme="light"] .shop-btn.shop-out { background: linear-gradient(180deg
 html[data-theme="light"] .shop-btn.shop-in { background: linear-gradient(180deg, #2ea85a, #1f8a45); border-color: #166534; color: #fff; }
 .shop-filter { white-space: nowrap; }
 @media (max-width: 380px) { .shop-filter { font-size: .95rem; } }
+
+/* v2.8.1 Shop Equipment */
+.shop-meter { color: var(--muted); font-weight: 600; }
+.shop-card .shop-meter svg { width: 18px; height: 18px; }

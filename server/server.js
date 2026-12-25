@@ -305,7 +305,7 @@ function itemOut(r) {
     photoUrl: r.photo ? 'api/photos/' + r.photo : '', thumbUrl: r.thumb ? 'api/photos/' + r.thumb : '',
     createdAt: r.created_at, createdByName: r.created_by_name || '', updatedAt: r.updated_at, updatedByName: r.updated_by_name || '',
     ...cats.materialOut(r),
-    ...(r.type === 'tool' ? shopOut(r) : {}),
+    ...(['tool', 'equipment'].includes(r.type) ? shopOut(r) : {}),
     ...(r.type === 'equipment' ? {
       meterUnit: r.meter_unit || 'hours', meterValue: r.meter_value, meterUpdatedAt: r.meter_updated_at, meterUpdatedByName: r.meter_updated_by_name || '',
       repairStatus: repairStatusOf(r.id)
@@ -403,8 +403,8 @@ function eventText(e, snap, d) {
   const line = `${snap.name}${cat} — Qty ${qtyText(snap.quantity, snap.unit)}${len}${where}`;
   switch (e.kind) {
     case 'add': return { title: `${e.actor_name} added a ${what}`, body: line };
-    case 'checkout': return { title: `${e.actor_name} checked out a tool`, body: `${snap.name} — to ${d.location || snap.location || ''}` };
-    case 'checkin': return { title: `${e.actor_name} checked a tool back in`, body: `${snap.name} — back at ${d.location || snap.location || 'Shop'}` };
+    case 'checkout': return { title: `${e.actor_name} checked out ${snap.type === 'equipment' ? 'equipment' : 'a tool'}`, body: `${snap.name} — to ${d.location || snap.location || ''}` };
+    case 'checkin': return { title: `${e.actor_name} checked ${snap.type === 'equipment' ? 'equipment' : 'a tool'} back in`, body: `${snap.name} — back at ${d.location || snap.location || 'Shop'}` };
     case 'delete': return { title: `${e.actor_name} deleted a ${what}`, body: line };
     case 'restore': return { title: `${e.actor_name} restored a ${what}`, body: line };
     case 'qty': return d.field === 'length'
@@ -453,7 +453,7 @@ app.get('/api/items/:id', auth, (req, res) => {
   const r = getItem(req.params.id);
   if (!r) throw new HttpError(404, 'That item was not found. It may have been deleted.');
   const out = { item: itemOut(r) };
-  if (r.type === 'tool' && r.is_shop_tool) {
+  if (['tool', 'equipment'].includes(r.type) && r.is_shop_tool) {
     out.checkouts = db.prepare('SELECT * FROM tool_checkouts WHERE item_id = ? ORDER BY checked_out_at DESC, id DESC LIMIT 100').all(r.id).map(checkoutOut);
   }
   res.json(out);
@@ -472,7 +472,7 @@ app.post('/api/items', auth, (req, res) => {
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, v.type, v.name, v.quantity, v.location, v.description, files.photo, files.thumb, t, req.user.name, t, req.user.id, req.user.name, v.meterUnit);
       cats.applyMaterial(id, mx);
       if (meter !== null) addReading(id, meter, v.meterUnit, req.user, null);
-      if (v.type === 'tool' && asBool(req.body.isShopTool)) {
+      if (['tool', 'equipment'].includes(v.type) && asBool(req.body.isShopTool)) {
         const home = str(req.body.homeLocation, { max: 120, label: 'Shop location' }) || v.location || 'Shop';
         db.prepare("UPDATE items SET is_shop_tool = 1, home_location = ?, location = CASE WHEN location = '' THEN ? ELSE location END WHERE id = ?").run(home, home, id);
       }
@@ -487,8 +487,8 @@ app.put('/api/items/:id', auth, (req, res) => {
   const old = getItem(req.params.id);
   if (!old) throw new HttpError(404, 'That item was not found. It may have been deleted.');
   const v = readItemBody({ ...req.body, type: old.type });
-  if (old.type === 'tool' && old.checked_out_at && req.body.isShopTool !== undefined && !asBool(req.body.isShopTool)) {
-    throw new HttpError(409, 'This tool is checked out. Check it back in before taking it out of the Shop section.');
+  if (['tool', 'equipment'].includes(old.type) && old.checked_out_at && req.body.isShopTool !== undefined && !asBool(req.body.isShopTool)) {
+    throw new HttpError(409, 'This ' + (old.type === 'equipment' ? 'equipment' : 'tool') + ' is checked out. Check it back in before taking it out of the Shop section.');
   }
   let photo = old.photo, thumb = old.thumb;
   if (req.body.photo) ({ photo, thumb } = savePhotos(req.body.photo, req.body.thumb));
@@ -505,11 +505,11 @@ app.put('/api/items/:id', auth, (req, res) => {
   db.prepare(`UPDATE items SET name=?, quantity=?, location=?, description=?, photo=?, thumb=?, updated_at=?, updated_by=?, updated_by_name=?, meter_unit=COALESCE(?, meter_unit) WHERE id=?`)
     .run(v.name, v.quantity, v.location, v.description, photo, thumb, now(), req.user.id, req.user.name, v.meterUnit, old.id);
   cats.applyMaterial(old.id, mx);
-  if (old.type === 'tool') {
+  if (['tool', 'equipment'].includes(old.type)) {
     const cur = getItem(old.id);
     const wantShop = req.body.isShopTool === undefined ? !!cur.is_shop_tool : asBool(req.body.isShopTool);
     if (cur.checked_out_at) {
-      if (!wantShop) throw new HttpError(409, 'This tool is checked out. Check it back in before taking it out of the Shop section.');
+      if (!wantShop) throw new HttpError(409, 'This ' + (old.type === 'equipment' ? 'equipment' : 'tool') + ' is checked out. Check it back in before taking it out of the Shop section.');
       // While out on a jobsite, the Location box is where it is now; keep the checkout record in step.
       if (v.location && v.location !== cur.checkout_location) {
         db.prepare('UPDATE items SET checkout_location = ? WHERE id = ?').run(v.location, cur.id);
@@ -548,15 +548,16 @@ app.post('/api/items/:id/adjust', auth, (req, res) => {
 // ---------- v2.8 Shop Tools: check out / check in ----------
 function shopTool(id) {
   const it = getItem(id);
-  if (!it) throw new HttpError(404, 'That tool was not found. It may have been deleted.');
-  if (it.type !== 'tool') throw bad('Only tools can be checked out.');
+  if (!it) throw new HttpError(404, 'That item was not found. It may have been deleted.');
+  if (!['tool', 'equipment'].includes(it.type)) throw bad('Only tools and equipment can be checked out.');
   return it;
 }
+const kindWord = it => it.type === 'equipment' ? 'equipment' : 'tool';
 app.post('/api/items/:id/checkout', auth, (req, res) => {
-  const location = str(req.body.location, { max: 120, label: 'Where will this tool be' });
-  if (!location) throw bad('Please say where this tool will be.');
-  const note = str(req.body.note, { max: 300, label: 'Note' });
   const it = shopTool(req.params.id);
+  const location = str(req.body.location, { max: 120, label: 'Where will this ' + kindWord(it) + ' be' });
+  if (!location) throw bad('Please say where this ' + kindWord(it) + ' will be.');
+  const note = str(req.body.note, { max: 300, label: 'Note' });
   const t = now();
   db.transaction(() => {
     const cur = getItem(it.id);
@@ -803,7 +804,7 @@ app.get('/api/backup', adminOnly, (req, res) => {
     createdAt: r.created_at, createdByName: r.created_by_name, updatedAt: r.updated_at, updatedByName: r.updated_by_name,
     meterUnit: r.meter_unit, meterValue: r.meter_value, meterUpdatedAt: r.meter_updated_at, meterUpdatedByName: r.meter_updated_by_name,
     ...(r.type === 'material' ? { categoryId: r.category_id, unit: r.unit || 'each', extra: cats.parseExtra(r.extra) } : {}),
-    ...(r.type === 'tool' ? { isShopTool: !!r.is_shop_tool, homeLocation: r.home_location || '' } : {})
+    ...(['tool', 'equipment'].includes(r.type) ? { isShopTool: !!r.is_shop_tool, homeLocation: r.home_location || '' } : {})
   }));
   const users = db.prepare('SELECT * FROM users').all().map(u => ({
     username: u.username, name: u.name, role: u.role, disabled: !!u.disabled, passwordHash: u.password_hash, createdAt: u.created_at
@@ -842,7 +843,7 @@ app.post('/api/restore', adminOnly, (req, res) => {
             isV1 ? byName : (str(raw.createdByName, { max: 60 }) || byName), updated, byName,
             v.meterUnit, mv, mv !== null ? (Number(raw.meterUpdatedAt) || updated) : null, mv !== null ? (str(raw.meterUpdatedByName, { max: 60 }) || byName) : null);
         cats.applyMaterial(id, cats.readMaterial(isV1 ? {} : raw, v.type, null));
-        if (v.type === 'tool' && raw.isShopTool !== undefined) {
+        if (['tool', 'equipment'].includes(v.type) && raw.isShopTool !== undefined) {
           const cur = getAnyItem(id);
           if (!cur.checked_out_at) db.prepare('UPDATE items SET is_shop_tool = ?, home_location = ? WHERE id = ?')
             .run(asBool(raw.isShopTool) ? 1 : 0, str(raw.homeLocation, { max: 120, label: 'Shop location' }) || cur.home_location || '', id);
