@@ -84,6 +84,32 @@
   backBtn.addEventListener('click', () => go(backTarget));
   acctBtn.addEventListener('click', () => go('#/account'));
 
+  // ---------- light / dark mode (saved on this device; dark is the default) ----------
+  const themeBtn = document.getElementById('themeBtn');
+  function currentTheme() { return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark'; }
+  function syncThemeControls() {
+    const light = currentTheme() === 'light';
+    const label = light ? 'Switch to dark mode' : 'Switch to light mode';
+    themeBtn.setAttribute('aria-label', label);
+    themeBtn.setAttribute('title', label);
+    themeBtn.setAttribute('aria-pressed', light ? 'true' : 'false');
+    app.querySelectorAll('input[name="themeChoice"]').forEach(i => { i.checked = i.value === currentTheme(); });
+  }
+  function applyTheme(theme, save) {
+    const t = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', t);
+    if (save) { try { localStorage.setItem('sitestash_theme', t); } catch (e) { /* private mode */ } }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', t === 'light' ? '#e4e8ee' : '#121417');
+    const apple = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+    if (apple) apple.setAttribute('content', t === 'light' ? 'default' : 'black');
+    syncThemeControls();
+  }
+  themeBtn.addEventListener('click', () => applyTheme(currentTheme() === 'light' ? 'dark' : 'light', true));
+  // Keep other open tabs / windows of the app in step.
+  window.addEventListener('storage', e => { if (e.key === 'sitestash_theme') applyTheme(e.newValue === 'light' ? 'light' : 'dark', false); });
+  syncThemeControls();
+
   let toastTimer;
   function toast(msg) {
     const t = document.getElementById('toast');
@@ -435,10 +461,20 @@
           <div><div class="who-name">${esc(S.user.name)}</div>
           <div class="muted">Username: <b>${esc(S.user.username)}</b> · ${isAdmin() ? 'Admin' : 'Crew'}</div></div></div>
       </section>
+      <section class="panel theme-panel">
+        <h2>Appearance</h2>
+        <p class="hint">Light mode is brighter and easier to read outside in the sun. This choice is saved on this device.</p>
+        <div class="seg theme-seg" role="radiogroup" aria-label="Appearance">
+          <label><input type="radio" name="themeChoice" value="dark"><span>Dark mode</span></label>
+          <label><input type="radio" name="themeChoice" value="light"><span>Light mode</span></label>
+        </div>
+      </section>
       <a class="btn btn-light btn-wide mb" href="#/account/password">Change my password</a>
       <button type="button" class="btn btn-wide" id="logoutBtn">Sign out</button>
       <p class="hint center mt">You stay signed in on this device for 30 days. Sign out if this is a shared device.</p>`;
     app.querySelector('#logoutBtn').addEventListener('click', logout);
+    app.querySelectorAll('input[name="themeChoice"]').forEach(i => i.addEventListener('change', () => { if (i.checked) applyTheme(i.value, true); }));
+    syncThemeControls();
   }
 
   // ---------- home ----------

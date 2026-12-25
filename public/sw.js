@@ -1,9 +1,9 @@
 /* Service worker: lets the app open with no internet. Bump VERSION when files change. */
-const VERSION = 'v2.6.0';
+const VERSION = 'v2.7.0';
 const SHELL = 'jobsite-inventory-' + VERSION;
 const API_CACHE = 'jobsite-api'; // last-seen lists/photos for viewing offline (cleared on sign-out)
 const FILES = [
-  './', './index.html', './styles.css', './app.js', './manifest.json',
+  './', './index.html', './styles.css', './app.js', './theme-init.js', './manifest.json',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-192.png', './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png', './icons/favicon-32.png'
 ];
