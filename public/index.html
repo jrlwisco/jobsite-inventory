@@ -16,8 +16,8 @@
   <meta name="apple-mobile-web-app-title" content="SiteStash">
   <meta name="format-detection" content="telephone=no">
   <!-- Apply the saved Light/Dark choice before styles load, so there is no flash of the wrong theme. -->
-  <script src="theme-init.js?v=290"></script>
-  <link rel="stylesheet" href="styles.css?v=290">
+  <script src="theme-init.js?v=291"></script>
+  <link rel="stylesheet" href="styles.css?v=291">
 </head>
 <body>
   <header class="topbar">
@@ -38,9 +38,8 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2z"/></svg>
       <span class="badge" id="bellBadge" hidden></span>
     </button>
-    <button id="acctBtn" class="acct-btn" type="button" hidden aria-label="My account">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4.2" fill="currentColor"/><path fill="currentColor" d="M3.5 21a8.5 8.5 0 0 1 17 0z"/></svg>
-      <span></span>
+    <button id="acctBtn" class="acct-btn" type="button" hidden aria-label="My account" title="My account">
+      <span id="acctInitials"></span>
     </button>
   </header>
   <div id="offlineBanner" class="offline-banner" role="status" hidden>No connection &mdash; changes can't be saved right now.</div>
@@ -56,6 +55,6 @@
     </div>
   </div>
   <noscript><p style="padding:20px;font-size:20px">This app needs JavaScript turned on.</p></noscript>
-  <script src="app.js?v=290"></script>
+  <script src="app.js?v=291"></script>
 </body>
 </html>

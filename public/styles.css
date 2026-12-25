@@ -1549,3 +1549,45 @@ html[data-theme="light"] .chat-send-btn {
   .chat-send-btn { padding: 8px 12px; font-size: .95rem; }
   .chat-msg { max-width: 90%; }
 }
+
+/* ---------- v2.9.1 Circular Initials Account Button & Auto-Username Preview ---------- */
+.topbar .acct-btn {
+  width: 48px; height: 48px; min-width: 48px; max-width: none; padding: 0;
+  border-radius: 50%; justify-content: center; align-items: center;
+  font-weight: 900; font-size: 1rem; letter-spacing: .5px;
+  background: #252a32; color: #fbbf24; border: 2px solid #f59e0b;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
+}
+.topbar .acct-btn span { display: inline; overflow: visible; text-overflow: clip; }
+.topbar:has(.back-btn:not([hidden])) .acct-btn { width: 48px; min-width: 48px; padding: 0; justify-content: center; }
+.topbar:has(.back-btn:not([hidden])) .acct-btn span { display: inline; }
+html[data-theme="light"] .topbar .acct-btn {
+  background: #ffffff; color: #111418; border: 2px solid #d97706;
+  box-shadow: 0 1px 2px rgba(17,24,39,.08);
+}
+@media (max-width: 560px) {
+  .topbar .theme-btn, .topbar .chat-btn, .topbar .bell-btn, .topbar .acct-btn {
+    width: 42px; height: 42px; min-width: 42px; min-height: 42px; border-radius: 50%; padding: 0;
+  }
+  .topbar .acct-btn { font-size: .9rem; }
+  .topbar:has(.back-btn:not([hidden])) .acct-btn { width: 42px; min-width: 42px; padding: 0; }
+  .topbar .acct-btn span { display: inline; }
+}
+.who-initials {
+  font-weight: 900; font-size: 1.25rem; letter-spacing: .5px;
+  background: #252a32; color: #fbbf24; border: 2px solid #f59e0b; border-radius: 50%;
+}
+html[data-theme="light"] .who-initials {
+  background: #fffbeb; color: #111418; border-color: #d97706;
+}
+.auto-user-preview {
+  padding: 10px 14px; border-radius: 10px;
+  background: #1d2229; border: 1px solid #3a424e; font-size: .98rem;
+}
+.auto-user-preview b {
+  font-family: ui-monospace, Menlo, Consolas, monospace; color: #fbbf24; font-size: 1.05rem;
+}
+html[data-theme="light"] .auto-user-preview {
+  background: #f1f5f9; border-color: #94a3b8; color: #111418;
+}
+html[data-theme="light"] .auto-user-preview b { color: #92400e; }

@@ -330,6 +330,24 @@ function openDb(dataDir) {
       db.pragma('user_version = 9');
     })();
   }
+  if (db.pragma('user_version', { simple: true }) < 10) {
+    // v2.9.1: Separate first_name / last_name columns on users. Additive only; existing usernames are NEVER overwritten.
+    db.transaction(() => {
+      const cols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
+      if (!cols.includes('first_name')) db.exec("ALTER TABLE users ADD COLUMN first_name TEXT NOT NULL DEFAULT ''");
+      if (!cols.includes('last_name')) db.exec("ALTER TABLE users ADD COLUMN last_name TEXT NOT NULL DEFAULT ''");
+      const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
+      const rows = db.prepare("SELECT id, name, first_name, last_name FROM users WHERE first_name = '' AND last_name = ''").all();
+      const upd = db.prepare('UPDATE users SET first_name = ?, last_name = ? WHERE id = ?');
+      for (const r of rows) {
+        const parts = String(r.name || '').trim().split(/\s+/).filter(Boolean);
+        const first = cap(parts[0] || '');
+        const last = parts.length > 1 ? cap(parts.slice(1).join(' ')) : '';
+        upd.run(first, last, r.id);
+      }
+      db.pragma('user_version = 10');
+    })();
+  }
   return db;
 }
 module.exports = { openDb };

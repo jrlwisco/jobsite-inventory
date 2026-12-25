@@ -79,6 +79,25 @@ function validUsername(u) {
   if (!/^[a-z0-9._@+-]{3,60}$/.test(s)) throw bad('Username: 3 or more letters or numbers (no spaces). An email address is fine.');
   return s;
 }
+function parseFirstLast(body) {
+  const firstName = str(body && body.firstName, { max: 40, required: true, label: 'First name' });
+  const lastName = str(body && body.lastName, { max: 40, required: true, label: 'Last name' });
+  return { firstName, lastName, name: `${firstName} ${lastName}` };
+}
+function generateUsername(firstName, lastName) {
+  const f = String(firstName || '').replace(/[^a-zA-Z0-9]/g, '');
+  const l = String(lastName || '').replace(/[^a-zA-Z0-9]/g, '');
+  const baseFirst = f ? f[0].toUpperCase() + f.slice(1).toLowerCase() : 'User';
+  const lastInit = l ? l[0].toUpperCase() : 'X';
+  const base = `${baseFirst}-${lastInit}`;
+  const exists = db.prepare('SELECT 1 FROM users WHERE username = ? COLLATE NOCASE');
+  if (!exists.get(base)) return base;
+  for (let n = 2; n < 10000; n++) {
+    const candidate = `${base}${n}`;
+    if (!exists.get(candidate)) return candidate;
+  }
+  return `${base}${Date.now()}`;
+}
 const getSetting = k => (db.prepare('SELECT value FROM settings WHERE key = ?').get(k) || {}).value;
 const settingsObj = () => ({});
 
@@ -145,7 +164,7 @@ function loadSession(req, res) {
   const token = parseCookies(req).sid;
   if (!token || token.length > 100) return null;
   const h = sha256(token);
-  const row = db.prepare(`SELECT s.token_hash, s.expires_at, u.id, u.username, u.name, u.role, u.must_change_password, u.disabled
+  const row = db.prepare(`SELECT s.token_hash, s.expires_at, u.id, u.username, u.name, u.first_name, u.last_name, u.role, u.must_change_password, u.disabled
     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(h);
   if (!row || row.expires_at < now() || row.disabled) {
     if (row) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(h);
@@ -156,10 +175,10 @@ function loadSession(req, res) {
     db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(now() + SESSION_MS, h);
     setSessionCookie(req, res, token, SESSION_MS / 1000);
   }
-  return { tokenHash: h, id: row.id, username: row.username, name: row.name, role: row.role, mustChangePassword: !!row.must_change_password };
+  return { tokenHash: h, id: row.id, username: row.username, name: row.name, firstName: row.first_name || '', lastName: row.last_name || '', role: row.role, mustChangePassword: !!row.must_change_password };
 }
 function publicUser(u) {
-  return u ? { id: u.id, username: u.username, name: u.name, role: u.role, mustChangePassword: !!u.mustChangePassword } : null;
+  return u ? { id: u.id, username: u.username, name: u.name, firstName: u.firstName ?? u.first_name ?? '', lastName: u.lastName ?? u.last_name ?? '', role: u.role, mustChangePassword: !!u.mustChangePassword } : null;
 }
 setInterval(() => db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now()), 3600 * 1000).unref();
 
@@ -250,17 +269,18 @@ app.post('/api/setup', (req, res) => {
     const a = Buffer.from(String(req.body.setupCode || '').trim().toLowerCase()), b = Buffer.from(SETUP_CODE.trim().toLowerCase());
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw new HttpError(403, 'Setup code is wrong.');
   }
-  const name = str(req.body.name, { max: 60, required: true, label: 'Name' });
-  const username = validUsername(req.body.username);
+  const { firstName, lastName, name } = parseFirstLast(req.body);
   const password = validPassword(req.body.password);
   const hash = bcrypt.hashSync(password, BCRYPT_ROUNDS);
-  const id = db.transaction(() => {
+  const created = db.transaction(() => {
     if (userCount() > 0) throw new HttpError(409, 'Setup is already done. Please sign in.');
-    return db.prepare('INSERT INTO users (username, name, role, password_hash, created_at) VALUES (?,?,?,?,?)')
-      .run(username, name, 'admin', hash, now()).lastInsertRowid;
+    const username = generateUsername(firstName, lastName);
+    const id = db.prepare('INSERT INTO users (username, name, first_name, last_name, role, password_hash, created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(username, name, firstName, lastName, 'admin', hash, now()).lastInsertRowid;
+    return { id, username };
   })();
-  startSession(req, res, id);
-  res.json({ user: { id, username, name, role: 'admin', mustChangePassword: false } });
+  startSession(req, res, created.id);
+  res.json({ user: { id: created.id, username: created.username, name, firstName, lastName, role: 'admin', mustChangePassword: false } });
 });
 
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', BCRYPT_ROUNDS);
@@ -744,21 +764,22 @@ app.get('/api/photos/:name', (req, res) => {
 });
 
 // ---------- people (admin) ----------
-const userOut = u => ({ id: u.id, username: u.username, name: u.name, role: u.role, disabled: !!u.disabled, mustChangePassword: !!u.must_change_password, createdAt: u.created_at, lastLoginAt: u.last_login_at });
+const userOut = u => ({ id: u.id, username: u.username, name: u.name, firstName: u.first_name || '', lastName: u.last_name || '', role: u.role, disabled: !!u.disabled, mustChangePassword: !!u.must_change_password, createdAt: u.created_at, lastLoginAt: u.last_login_at });
 const activeAdmins = () => db.prepare("SELECT COUNT(*) c FROM users WHERE role = 'admin' AND disabled = 0").get().c;
 
 app.get('/api/users', adminOnly, (req, res) => {
   res.json({ users: db.prepare('SELECT * FROM users ORDER BY name COLLATE NOCASE').all().map(userOut) });
 });
 app.post('/api/users', adminOnly, (req, res) => {
-  const name = str(req.body.name, { max: 60, required: true, label: 'Name' });
-  const username = validUsername(req.body.username);
+  const { firstName, lastName, name } = parseFirstLast(req.body);
   const password = validPassword(req.body.password);
   const role = req.body.role === 'admin' ? 'admin' : 'crew';
-  if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) throw new HttpError(409, 'That username is already taken. Try another.');
-  const id = db.prepare(`INSERT INTO users (username, name, role, password_hash, must_change_password, created_at, notif_read_upto)
-    VALUES (?,?,?,?,1,?,(SELECT COALESCE(MAX(id), 0) FROM events))`)
-    .run(username, name, role, bcrypt.hashSync(password, BCRYPT_ROUNDS), now()).lastInsertRowid;
+  const id = db.transaction(() => {
+    const username = generateUsername(firstName, lastName);
+    return db.prepare(`INSERT INTO users (username, name, first_name, last_name, role, password_hash, must_change_password, created_at, notif_read_upto)
+      VALUES (?,?,?,?,?,?,1,?,(SELECT COALESCE(MAX(id), 0) FROM events))`)
+      .run(username, name, firstName, lastName, role, bcrypt.hashSync(password, BCRYPT_ROUNDS), now()).lastInsertRowid;
+  })();
   res.status(201).json({ user: userOut(db.prepare('SELECT * FROM users WHERE id = ?').get(id)) });
 });
 function targetUser(req) {
@@ -768,13 +789,18 @@ function targetUser(req) {
 }
 app.put('/api/users/:id', adminOnly, (req, res) => {
   const u = targetUser(req);
-  const name = req.body.name !== undefined ? str(req.body.name, { max: 60, required: true, label: 'Name' }) : u.name;
+  let firstName = u.first_name || '', lastName = u.last_name || '', name = u.name;
+  if (req.body.firstName !== undefined || req.body.lastName !== undefined) {
+    ({ firstName, lastName, name } = parseFirstLast(req.body));
+  } else if (req.body.name !== undefined) {
+    name = str(req.body.name, { max: 60, required: true, label: 'Name' });
+  }
   const role = req.body.role === 'admin' || req.body.role === 'crew' ? req.body.role : u.role;
   const disabled = req.body.disabled !== undefined ? (req.body.disabled ? 1 : 0) : u.disabled;
   if (u.id === req.user.id && disabled) throw bad("You can't turn off your own account.");
   if (u.role === 'admin' && !u.disabled && (role !== 'admin' || disabled) && activeAdmins() <= 1)
     throw bad(u.id === req.user.id ? "You are the only admin. Make someone else an admin first." : 'There must be at least one admin.');
-  db.prepare('UPDATE users SET name = ?, role = ?, disabled = ? WHERE id = ?').run(name, role, disabled, u.id);
+  db.prepare('UPDATE users SET name = ?, first_name = ?, last_name = ?, role = ?, disabled = ? WHERE id = ?').run(name, firstName, lastName, role, disabled, u.id);
   if (role === 'admin' && u.role !== 'admin') // new admins start with an empty (all read) feed
     db.prepare('UPDATE users SET notif_read_upto = (SELECT COALESCE(MAX(id), 0) FROM events) WHERE id = ?').run(u.id);
   if (role !== 'admin') db.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').run(u.id);

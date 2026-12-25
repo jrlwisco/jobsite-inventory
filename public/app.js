@@ -60,13 +60,37 @@
   function canDelete() { return !!S.user; } // everyone can delete (admins can restore from Notifications)
   function firstName(n) { return String(n || '').trim().split(/\s+/)[0] || ''; }
 
+  function userInitialsFromUser(u) {
+    if (!u) return '?';
+    const f = String(u.firstName || '').trim();
+    const l = String(u.lastName || '').trim();
+    if (f && l) return (f[0] + l[0]).toUpperCase();
+    const parts = String(u.name || f || '?').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return '?';
+    if (parts.length > 1) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  function previewAutoUsername(first, last) {
+    const f = String(first || '').trim().replace(/[^a-zA-Z0-9]/g, '');
+    const l = String(last || '').trim().replace(/[^a-zA-Z0-9]/g, '');
+    if (!f && !l) return '—';
+    const bf = f ? f[0].toUpperCase() + f.slice(1).toLowerCase() : 'First';
+    const li = l ? l[0].toUpperCase() : '?';
+    return bf + '-' + li;
+  }
   function setHeader(title, back, showAcct) {
     titleEl.textContent = title;
     document.title = title === 'SiteStash' ? 'SiteStash' : title + ' - SiteStash';
     if (back) { backBtn.hidden = false; backTarget = back; } else backBtn.hidden = true;
     if (showAcct !== false && S.user && !S.user.mustChangePassword) {
       acctBtn.hidden = false;
-      acctBtn.querySelector('span').textContent = firstName(S.user.name);
+      const ini = userInitialsFromUser(S.user);
+      const initEl = document.getElementById('acctInitials') || acctBtn.querySelector('span');
+      if (initEl) initEl.textContent = ini;
+      const roleLbl = S.user.role === 'admin' ? 'Admin' : 'Crew';
+      const label = `${S.user.name} (${roleLbl}) — My account`;
+      acctBtn.setAttribute('aria-label', label);
+      acctBtn.setAttribute('title', label);
     } else acctBtn.hidden = true;
     chatBtn.hidden = acctBtn.hidden;
     bellBtn.hidden = acctBtn.hidden;
@@ -371,8 +395,9 @@
         <p>Create the <b>admin</b> account. This is the boss account that can add crew members. You only do this once.</p>
         <form id="setupForm" class="form" novalidate>
           ${S.setupCodeRequired ? `<div class="field"><label for="s-code">Setup code <span class="hint">from whoever installed the app</span></label><input id="s-code" type="text" autocomplete="off" autocapitalize="off"></div>` : ''}
-          <div class="field"><label for="s-name">Your name</label><input id="s-name" type="text" autocomplete="name" maxlength="60" placeholder="e.g. Joseph"></div>
-          <div class="field"><label for="s-user">Username <span class="hint">used to sign in</span></label><input id="s-user" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="60" placeholder="e.g. joseph"></div>
+          <div class="field"><label for="s-first">First name</label><input id="s-first" type="text" autocomplete="given-name" maxlength="40" placeholder="e.g. Joseph"></div>
+          <div class="field"><label for="s-last">Last name</label><input id="s-last" type="text" autocomplete="family-name" maxlength="40" placeholder="e.g. Liethen"></div>
+          <div class="auto-user-preview"><span class="hint">Auto-generated username:</span> <b id="s-user-preview">—</b></div>
           ${passwordField('s-pw', 'Password', { hint: 'at least 8 characters', autocomplete: 'new-password', minlength: 8 })}
           ${passwordField('s-pw2', 'Type password again', { autocomplete: 'new-password' })}
           ${showPasswordToggle()}
@@ -382,15 +407,18 @@
       </div>`;
     wireShowPw(app);
     const f = app.querySelector('#setupForm'), err = app.querySelector('#setupErr');
+    const syncSetupPreview = () => { const el = f.querySelector('#s-user-preview'); if (el) el.textContent = previewAutoUsername(f.querySelector('#s-first').value, f.querySelector('#s-last').value); };
+    f.querySelector('#s-first').addEventListener('input', syncSetupPreview);
+    f.querySelector('#s-last').addEventListener('input', syncSetupPreview);
     f.addEventListener('submit', e => {
       e.preventDefault();
       const v = id => f.querySelector(id) ? f.querySelector(id).value : '';
       if (v('#s-pw') !== v('#s-pw2')) return showError(err, 'The two passwords are not the same.');
       withBusy(f.querySelector('#setupBtn'), async () => {
         try {
-          const r = await api('POST', 'setup', { name: v('#s-name'), username: v('#s-user'), password: v('#s-pw'), setupCode: v('#s-code') });
+          const r = await api('POST', 'setup', { firstName: v('#s-first'), lastName: v('#s-last'), password: v('#s-pw'), setupCode: v('#s-code') });
           S.user = r.user; S.setupNeeded = false;
-          toast('Admin account created'); go('#/');
+          toast('Account created · Username: ' + r.user.username); go('#/');
         } catch (ex) { showError(err, ex.message); }
       });
     });
@@ -478,7 +506,7 @@
     setHeader('My account', '#/', false);
     app.innerHTML = `
       <section class="panel">
-        <div class="who"><span class="who-icon">${ICONS.person}</span>
+        <div class="who"><span class="who-icon who-initials">${esc(userInitialsFromUser(S.user))}</span>
           <div><div class="who-name">${esc(S.user.name)}</div>
           <div class="muted">Username: <b>${esc(S.user.username)}</b> · ${isAdmin() ? 'Admin' : 'Crew'}</div></div></div>
       </section>
@@ -1379,9 +1407,9 @@
     const temp = makeTempPassword();
     app.innerHTML = `
       <form class="form" id="personForm" novalidate>
-        <div class="field"><label for="u-name">Name</label><input id="u-name" type="text" maxlength="60" autocomplete="off" placeholder="e.g. Mike Torres"></div>
-        <div class="field"><label for="u-user">Username <span class="hint">what they type to sign in</span></label>
-          <input id="u-user" type="text" maxlength="60" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. mike"></div>
+        <div class="field"><label for="u-first">First name</label><input id="u-first" type="text" maxlength="40" autocomplete="off" placeholder="e.g. Mike"></div>
+        <div class="field"><label for="u-last">Last name</label><input id="u-last" type="text" maxlength="40" autocomplete="off" placeholder="e.g. Torres"></div>
+        <div class="auto-user-preview"><span class="hint">Username (auto-generated):</span> <b id="u-user-preview">—</b><span class="hint"> · adds 2, 3... if taken</span></div>
         <div class="field"><label for="u-pw">Temporary password <span class="hint">they'll change it when they first sign in</span></label>
           <input id="u-pw" type="text" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" value="${temp}"></div>
         <div class="field"><span class="label">Role</span>
@@ -1392,14 +1420,12 @@
         <button type="submit" class="btn btn-primary btn-wide" id="personBtn">Add person</button>
       </form>`;
     const f = app.querySelector('#personForm');
-    f.querySelector('#u-name').addEventListener('input', e => {
-      const u = f.querySelector('#u-user');
-      if (!u.dataset.touched) u.value = firstName(e.target.value).toLowerCase().replace(/[^a-z0-9._-]/g, '');
-    });
-    f.querySelector('#u-user').addEventListener('input', e => { e.target.dataset.touched = 1; });
+    const syncPreview = () => { const el = f.querySelector('#u-user-preview'); if (el) el.textContent = previewAutoUsername(f.querySelector('#u-first').value, f.querySelector('#u-last').value); };
+    f.querySelector('#u-first').addEventListener('input', syncPreview);
+    f.querySelector('#u-last').addEventListener('input', syncPreview);
     f.addEventListener('submit', e => {
       e.preventDefault();
-      const body = { name: f.querySelector('#u-name').value, username: f.querySelector('#u-user').value, password: f.querySelector('#u-pw').value, role: f.querySelector('input[name=role]:checked').value };
+      const body = { firstName: f.querySelector('#u-first').value, lastName: f.querySelector('#u-last').value, password: f.querySelector('#u-pw').value, role: f.querySelector('input[name=role]:checked').value };
       withBusy(f.querySelector('#personBtn'), async () => {
         try {
           const r = await api('POST', 'users', body);
@@ -1422,8 +1448,9 @@
     const me = u.id === S.user.id;
     app.innerHTML = `
       <form class="form" id="editPerson" novalidate>
-        <div class="field"><label for="e-name">Name</label><input id="e-name" type="text" maxlength="60" value="${esc(u.name)}"></div>
-        <p>Username: <b>${esc(u.username)}</b></p>
+        <div class="field"><label for="e-first">First name</label><input id="e-first" type="text" maxlength="40" value="${esc(u.firstName || firstName(u.name))}"></div>
+        <div class="field"><label for="e-last">Last name</label><input id="e-last" type="text" maxlength="40" value="${esc(u.lastName || String(u.name || '').trim().split(/\s+/).slice(1).join(' '))}"></div>
+        <p>Username: <b>${esc(u.username)}</b> <span class="hint">(unchanged when editing name)</span></p>
         <div class="field"><span class="label">Role</span>
           <div class="seg"><label><input type="radio" name="role" value="crew" ${u.role === 'crew' ? 'checked' : ''}><span>Crew</span></label>
           <label><input type="radio" name="role" value="admin" ${u.role === 'admin' ? 'checked' : ''}><span>Admin</span></label></div>
@@ -1454,7 +1481,7 @@
         try {
           if (me && u.role === 'admin' && roleEl.value === 'crew' &&
             !(await confirmBox('Change yourself to Crew? You will no longer be an admin.', 'Yes, change'))) return;
-          await api('PUT', 'users/' + u.id, { name: f.querySelector('#e-name').value, role: roleEl.value });
+          await api('PUT', 'users/' + u.id, { firstName: f.querySelector('#e-first').value, lastName: f.querySelector('#e-last').value, role: roleEl.value });
           if (me) { await loadState(); toast('Saved'); go(isAdmin() ? '#/people' : '#/'); return; }
           toast('Saved'); go('#/people');
         } catch (ex) { showError(f.querySelector('#editErr'), ex.message); }
