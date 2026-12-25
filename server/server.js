@@ -235,7 +235,7 @@ app.get('/api/state', (req, res) => {
     setupNeeded: userCount() === 0, setupCodeRequired: !!SETUP_CODE, setupLocalOnly: SETUP_LOCAL_ONLY && !isLocalRequest(req), user: publicUser(req.user), settings: settingsObj(),
     unread: req.user && !req.user.mustChangePassword ? unreadCount(req.user.id) : 0,
     inbox: req.user && req.user.role === 'admin' && !req.user.mustChangePassword ? inboxCounts() : null,
-    ...(req.user ? { categories: cats.allCats(), fieldDefs: cats.FIELD_DEFS, units: cats.UNITS, icons: cats.ICONS } : {})
+    ...(req.user ? { categories: cats.catsForUser(req.user.id), fieldDefs: cats.FIELD_DEFS, units: cats.UNITS, icons: cats.ICONS } : {})
   });
 });
 

@@ -253,6 +253,22 @@ function openDb(dataDir) {
       db.pragma('user_version = 6');
     })();
   }
+  if (db.pragma('user_version', { simple: true }) < 7) {
+    // v2.5: each person's own category order and hidden categories. Additive only: a new table, nothing existing is changed.
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS user_category_prefs (
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          category_id TEXT NOT NULL,
+          sort_order INTEGER,
+          hidden INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (user_id, category_id)
+        );
+      `);
+      db.pragma('user_version = 7');
+    })();
+  }
   return db;
 }
 module.exports = { openDb };

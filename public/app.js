@@ -1,4 +1,4 @@
-/* Job Site Inventory v2.4 - materials main/subcategory hierarchy (plain JavaScript, no libraries) */
+/* Job Site Inventory v2.5 - materials main/subcategory hierarchy, per-person category order & hiding (plain JavaScript, no libraries) */
 (function () {
   'use strict';
 
@@ -501,6 +501,205 @@
       <span class="no-title">${ICONS.bell} Needs your OK</span><span class="no-body">${esc(parts.join(' · '))}</span><span class="no-go">Open ›</span></a>` : '';
   }
 
+  // ---------- v2.5: each person's own category order + hidden categories (Materials main groups and subcategories) ----------
+  // Saved on the server per user, so it follows the person to any phone or computer and never changes anyone else's page.
+  let catCustomize = false;   // "Customize" mode: shows Hide / Show buttons
+  let catDragActive = false;  // true while a category is being held/dragged (pauses quiet refreshes)
+  let catPointerDown = false; // true while a finger/mouse is pressed on a category (pauses quiet refreshes so the grid isn't redrawn mid-hold)
+  window.addEventListener('pointerup', () => { catPointerDown = false; });
+  window.addEventListener('pointercancel', () => { catPointerDown = false; });
+  const hiddenOpen = {};      // which "Hidden categories" sections are expanded
+  const byUserOrder = (a, b) => {
+    const ah = a.userSort != null, bh = b.userSort != null;
+    if (ah && bh && a.userSort !== b.userSort) return a.userSort - b.userSort;
+    if (ah !== bh) return ah ? -1 : 1; // categories this person never placed follow, in the default order
+    return (a.sort - b.sort) || a.name.localeCompare(b.name);
+  };
+  const userMainCats = () => mainCats().slice().sort(byUserOrder);
+  const userChildrenOf = id => childrenOf(id).slice().sort(byUserOrder);
+
+  function catTileHTML(c, n, href, isHidden) {
+    return `<li class="cat-tile ${isHidden ? 'is-user-hidden' : ''}" data-id="${esc(c.id)}">
+      <a class="cat-btn ${n ? '' : 'zero'}" href="${href}" draggable="false">
+        <span class="cat-icon" aria-hidden="true">${esc(c.icon)}</span>
+        <span class="cat-name">${esc(c.name)}</span>
+        <span class="cat-count">${n ? `${n} ${n === 1 ? 'item' : 'items'}` : 'Empty'}${c.hidden ? ' · hidden by admin' : ''}</span>
+      </a>
+      <span class="cat-grip" aria-hidden="true">⠿</span>
+      ${isHidden
+        ? `<button type="button" class="cat-eye cat-show" data-cat="${esc(c.id)}" data-hide="0" aria-label="Show ${esc(c.name)} again">👁 Show</button>`
+        : `<button type="button" class="cat-eye" data-cat="${esc(c.id)}" data-hide="1" aria-label="Hide ${esc(c.name)}">🚫 Hide</button>`}
+    </li>`;
+  }
+  function customizeBarHTML() {
+    return `<div class="cat-tools">
+        <button type="button" class="btn btn-light cat-customize-btn" id="customizeBtn" aria-pressed="${catCustomize}">${catCustomize ? '✓ Done customizing' : '✏️ Customize'}</button>
+        <button type="button" class="btn btn-light cat-reset-btn" id="resetLayoutBtn" ${catCustomize ? '' : 'hidden'}>Reset this page</button>
+      </div>
+      <p class="hint cat-hint">${catCustomize
+        ? 'Tap <b>Hide</b> to hide a category, or <b>Show</b> to bring it back. Drag categories (or click/press and hold one) to move them. Nothing is deleted.'
+        : 'Tip: click and hold a category (press and hold on a phone) to drag it into a new spot. Tap <b>Customize</b> to hide categories you don\'t use. Only your own page changes.'}</p>`;
+  }
+  function hiddenSectionHTML(key, hiddenTiles) {
+    if (!hiddenTiles.length) return '';
+    return `<details class="hidden-cats" id="hiddenCats" data-key="${esc(key)}" ${hiddenOpen[key] ? 'open' : ''}>
+        <summary>Hidden categories (${hiddenTiles.length})</summary>
+        <p class="hint">These are only hidden on your page. Everything stored in them is still saved, and search still finds it. Tap a category to open it.</p>
+        <ul class="cat-grid hidden-grid" id="hiddenGrid">${hiddenTiles.join('')}</ul>
+      </details>`;
+  }
+
+  // Wires Customize / Hide / Show / Reset / drag for one category page.
+  // ctx: { key, grid, getSiblings() -> all categories on this page in this user's order, repaint() }
+  function wireCategoryLayout(ctx) {
+    const cust = app.querySelector('#customizeBtn');
+    if (cust) cust.addEventListener('click', () => { catCustomize = !catCustomize; ctx.repaint(); });
+    const reset = app.querySelector('#resetLayoutBtn');
+    if (reset) reset.addEventListener('click', async () => {
+      const ids = ctx.getSiblings().map(c => c.id);
+      if (!(await confirmBox('Put this page back to the normal order and show all hidden categories? Only your own page changes.', 'Reset'))) return;
+      try {
+        const r = await api('POST', 'me/category-prefs/reset', { ids });
+        S.cats = r.categories; toast('Back to the normal layout'); ctx.repaint();
+      } catch (e) { toast(e.message); }
+    });
+    app.querySelectorAll('.cat-eye').forEach(b => b.addEventListener('click', async e => {
+      e.preventDefault(); e.stopPropagation();
+      const hide = b.dataset.hide === '1';
+      b.disabled = true;
+      try {
+        const r = await api('PUT', 'me/category-hidden', { categoryId: b.dataset.cat, hidden: hide });
+        S.cats = r.categories;
+        if (hide) toast('Hidden. Find it under "Hidden categories" at the bottom.');
+        else toast('Shown again');
+        ctx.repaint();
+      } catch (err) { b.disabled = false; toast(err.message); }
+    }));
+    const det = app.querySelector('#hiddenCats');
+    if (det) det.addEventListener('toggle', () => { hiddenOpen[ctx.key] = det.open; });
+
+    async function saveOrder(grid) {
+      const visibleNew = [...grid.querySelectorAll('.cat-tile')].map(li => li.dataset.id);
+      const visSet = new Set(visibleNew);
+      const queue = visibleNew.slice();
+      // Keep hidden categories in their old slots; put the visible ones back in their new order.
+      const full = [];
+      for (const c of ctx.getSiblings()) { if (visSet.has(c.id)) { if (queue.length) full.push(queue.shift()); } else full.push(c.id); }
+      full.push(...queue);
+      catDragActive = true;
+      try {
+        const r = await api('PUT', 'me/category-order', { ids: full });
+        S.cats = r.categories; toast('Order saved');
+      } catch (e) { toast(e.message || 'Could not save the new order.'); }
+      catDragActive = false;
+      ctx.repaint();
+    }
+    enableCatDrag(ctx.grid, saveOrder);
+  }
+
+  // Click-and-hold (mouse) / press-and-hold (touch) drag to reorder tiles in a grid.
+  function enableCatDrag(grid, onDrop) {
+    if (!grid) return;
+    const HOLD_MS = 280, MOVE_CANCEL = 9;
+    let timer = null, pid = null, tile = null, sx = 0, sy = 0, lx = 0, ly = 0, dragging = false, startOrder = '';
+    let suppressClick = false, scrollTimer = null, ghost = null;
+    const orderNow = () => [...grid.querySelectorAll('.cat-tile')].map(li => li.dataset.id).join('|');
+    const clearTimer = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    const stopScroll = () => { if (scrollTimer) { clearInterval(scrollTimer); scrollTimer = null; } };
+
+    function beginDrag() {
+      timer = null;
+      if (!tile) return;
+      dragging = true; catDragActive = true;
+      startOrder = orderNow();
+      // A floating copy follows the finger/mouse; the real tile stays in the grid as a dashed placeholder.
+      const rc = tile.getBoundingClientRect();
+      ghost = tile.cloneNode(true);
+      ghost.classList.remove('dragging'); ghost.classList.add('cat-ghost');
+      ghost.style.width = rc.width + 'px'; ghost.style.height = rc.height + 'px';
+      ghost.style.left = rc.left + 'px'; ghost.style.top = rc.top + 'px';
+      document.body.appendChild(ghost);
+      tile.classList.add('dragging');
+      grid.classList.add('is-dragging');
+      document.body.classList.add('cat-drag-lock');
+      try { grid.setPointerCapture(pid); } catch (e) { /* ignore */ }
+      if (navigator.vibrate) { try { navigator.vibrate(20); } catch (e) { /* ignore */ } }
+    }
+    function placeAt(x, y) {
+      tile.style.visibility = 'hidden';
+      const el = document.elementFromPoint(x, y);
+      tile.style.visibility = '';
+      const over = el && el.closest ? el.closest('.cat-tile') : null;
+      grid.querySelectorAll('.drop-target').forEach(t => t.classList.remove('drop-target'));
+      if (!over || over === tile || !grid.contains(over)) return;
+      over.classList.add('drop-target');
+      const r = over.getBoundingClientRect();
+      const after = x > r.left + r.width / 2;
+      if (after ? over.nextElementSibling !== tile : over.previousElementSibling !== tile) {
+        if (after) over.after(tile); else over.before(tile);
+      }
+    }
+    function autoScroll(y) {
+      stopScroll();
+      const edge = 90;
+      let dy = 0;
+      if (y < edge) dy = -14; else if (y > window.innerHeight - edge) dy = 14;
+      if (dy) scrollTimer = setInterval(() => { window.scrollBy(0, dy); placeAt(lx, ly); }, 40);
+    }
+    function finish(cancelled) {
+      clearTimer(); stopScroll();
+      const was = dragging;
+      if (ghost) { ghost.remove(); ghost = null; }
+      if (tile) { tile.classList.remove('dragging'); tile.style.transform = ''; }
+      grid.classList.remove('is-dragging');
+      document.body.classList.remove('cat-drag-lock');
+      grid.querySelectorAll('.drop-target').forEach(t => t.classList.remove('drop-target'));
+      dragging = false; pid = null; tile = null;
+      if (!was) { catDragActive = false; return; }
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 500);
+      if (cancelled) { catDragActive = false; return; }
+      if (orderNow() !== startOrder) onDrop(grid);
+      else catDragActive = false;
+    }
+
+    grid.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (!e.target.closest('button') && e.target.closest('.cat-tile')) catPointerDown = true;
+      if (e.target.closest('button')) return;
+      const li = e.target.closest('.cat-tile');
+      if (!li || dragging) return;
+      pid = e.pointerId; tile = li;
+      sx = lx = e.clientX; sy = ly = e.clientY;
+      clearTimer();
+      timer = setTimeout(beginDrag, HOLD_MS);
+    });
+    grid.addEventListener('pointermove', e => {
+      if (pid == null || e.pointerId !== pid) return;
+      lx = e.clientX; ly = e.clientY;
+      if (!dragging) {
+        // Finger moved before the hold finished: this is a scroll or swipe, not a drag.
+        if (Math.hypot(lx - sx, ly - sy) > MOVE_CANCEL) { clearTimer(); pid = null; tile = null; }
+        return;
+      }
+      e.preventDefault();
+      if (ghost) ghost.style.transform = `translate(${lx - sx}px, ${ly - sy}px) scale(1.05)`;
+      placeAt(lx, ly);
+      autoScroll(ly);
+    });
+    grid.addEventListener('pointerup', e => { if (e.pointerId === pid) finish(false); });
+    grid.addEventListener('pointercancel', e => { if (e.pointerId === pid) finish(true); });
+    // After the hold starts, stop the phone from scrolling the page.
+    grid.addEventListener('touchmove', e => { if (dragging) e.preventDefault(); }, { passive: false });
+    grid.addEventListener('contextmenu', e => { if (e.target.closest('.cat-tile')) e.preventDefault(); });
+    grid.addEventListener('dragstart', e => e.preventDefault());
+    grid.addEventListener('click', e => {
+      if (suppressClick) { e.preventDefault(); e.stopPropagation(); suppressClick = false; return; }
+      // In Customize mode, tapping a category doesn't open it (so Hide / Show is easy to use).
+      if (catCustomize && e.target.closest('a.cat-btn')) { e.preventDefault(); }
+    }, true);
+  }
+
   // ---------- list ----------
   // Materials: main groups → subcategories → items. Search all materials on the home screen.
   function leafCountMap(items) {
@@ -532,8 +731,7 @@
       </section>
       <div id="catArea">
         <a class="btn btn-primary btn-wide material" href="#/materials/new">${ICONS.plus}<span>Add Material</span></a>
-        <p class="pick-cat">Pick a category:</p>
-        <ul class="cat-grid" id="catGrid"><li class="muted">Loading...</li></ul>
+        <div id="catLayout"><p class="muted">Loading...</p></div>
         ${isAdmin() ? `<a class="btn btn-light btn-wide mt" href="#/categories">${ICONS.wrench}<span>Manage categories</span></a>` : ''}
       </div>`;
     let items = [];
@@ -547,18 +745,19 @@
       count.textContent = found.length ? `Found ${found.length} in all materials` : 'Nothing found. Try a different word.';
       results.innerHTML = found.map(i => cardHTML(i, true)).join('');
     }
+    // Main groups + top-level leaves (Other) on this page, in this user's order (admin-hidden ones only if they still have items).
+    const pageMains = counts => userMainCats().filter(c => !c.hidden || rollupCount(c, counts) > 0);
     function paintGrid() {
+      if (catDragActive || catPointerDown) return; // keep the grid still while a category is pressed or dragged
       const counts = leafCountMap(items);
-      // Main groups + top-level leaves (Other). Show a hidden main only if it still has items under it.
-      const mains = mainCats().filter(c => {
-        const n = rollupCount(c, counts);
-        return !c.hidden || n > 0;
-      });
-      app.querySelector('#catGrid').innerHTML = mains.map(c => {
-        const n = rollupCount(c, counts);
-        const href = isParentCat(c) ? parentPath(c.id) : catPath(c.id);
-        return catBtnHTML(c, n, href);
-      }).join('');
+      const mains = pageMains(counts);
+      const tile = (c, hid) => { const n = rollupCount(c, counts); return catTileHTML(c, n, isParentCat(c) ? parentPath(c.id) : catPath(c.id), hid); };
+      const shown = mains.filter(c => !c.userHidden), hidden = mains.filter(c => c.userHidden);
+      app.querySelector('#catLayout').innerHTML = `
+        <div class="pick-row"><p class="pick-cat">Pick a category:</p>${customizeBarHTML()}</div>
+        <ul class="cat-grid ${catCustomize ? 'customizing' : ''}" id="catGrid">${shown.length ? shown.map(c => tile(c, false)).join('') : '<li class="muted">All categories are hidden. Open "Hidden categories" below to show them again.</li>'}</ul>
+        ${hiddenSectionHTML('materials', hidden.map(c => tile(c, true)))}`;
+      wireCategoryLayout({ key: 'materials', grid: app.querySelector('#catGrid'), getSiblings: () => pageMains(leafCountMap(items)), repaint: paintGrid });
     }
     async function load() {
       const [r] = await Promise.all([api('GET', 'items?type=material'), loadCats().catch(() => {})]);
@@ -579,16 +778,26 @@
     app.innerHTML = `
       ${crumbsHTML([{ label: 'Materials', href: '#/materials' }, { label: parent.name }])}
       <h2 class="cat-title"><span aria-hidden="true">${esc(parent.icon)}</span> ${esc(parent.name)}</h2>
-      <p class="pick-cat">Pick a subcategory:</p>
-      <ul class="cat-grid" id="catGrid"><li class="muted">Loading...</li></ul>`;
+      <div id="catLayout"><p class="muted">Loading...</p></div>`;
     async function load() {
       const [r] = await Promise.all([api('GET', 'items?type=material'), loadCats().catch(() => {})]);
       parent = catById(parentId) || parent;
-      const counts = leafCountMap(r.items);
-      const subs = childrenOf(parent.id).filter(c => !c.hidden || counts[c.id]);
-      app.querySelector('#catGrid').innerHTML = subs.length
-        ? subs.map(c => catBtnHTML(c, counts[c.id] || 0, catPath(c.id))).join('')
-        : '<li class="muted">No subcategories yet.</li>';
+      lastItems = r.items;
+      paintSubs();
+    }
+    let lastItems = [];
+    const pageSubs = () => userChildrenOf(parent.id).filter(c => !c.hidden || leafCountMap(lastItems)[c.id]);
+    function paintSubs() {
+      if (catDragActive || catPointerDown) return;
+      const counts = leafCountMap(lastItems);
+      const subs = pageSubs();
+      const tile = (c, hid) => catTileHTML(c, counts[c.id] || 0, catPath(c.id), hid);
+      const shown = subs.filter(c => !c.userHidden), hidden = subs.filter(c => c.userHidden);
+      app.querySelector('#catLayout').innerHTML = `
+        <div class="pick-row"><p class="pick-cat">Pick a subcategory:</p>${customizeBarHTML()}</div>
+        <ul class="cat-grid ${catCustomize ? 'customizing' : ''}" id="catGrid">${shown.length ? shown.map(c => tile(c, false)).join('') : (subs.length ? '<li class="muted">All subcategories are hidden. Open "Hidden categories" below to show them again.</li>' : '<li class="muted">No subcategories yet.</li>')}</ul>
+        ${hiddenSectionHTML('p:' + parent.id, hidden.map(c => tile(c, true)))}`;
+      wireCategoryLayout({ key: 'p:' + parent.id, grid: app.querySelector('#catGrid'), getSiblings: pageSubs, repaint: paintSubs });
     }
     pageRefresh = load;
     await load();
@@ -1994,6 +2203,7 @@
   let lastRefresh = 0;
   async function refreshQuietly() {
     if (document.hidden || Date.now() - lastRefresh < 3000) return;
+    if (catDragActive || catPointerDown) return; // don't redraw the category grid while someone is pressing or dragging a category
     lastRefresh = Date.now();
     if (!pageRefresh || !location.hash.startsWith('#/notifications')) refreshUnread();
     if (!pageRefresh) return;

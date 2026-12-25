@@ -13,6 +13,15 @@ module.exports = function setup({ app, db, auth, adminOnly, str, bad, HttpError,
     isParent: childCount(c.id) > 0
   });
   const allCats = () => db.prepare('SELECT * FROM categories ORDER BY sort, name COLLATE NOCASE').all().map(catOut);
+  // v2.5: add this person's own layout (userHidden / userSort). The shared "hidden" flag set by an admin is left as is.
+  function catsForUser(userId) {
+    const prefs = new Map();
+    if (userId) for (const r of db.prepare('SELECT category_id, sort_order, hidden FROM user_category_prefs WHERE user_id = ?').all(userId)) prefs.set(r.category_id, r);
+    return allCats().map(c => {
+      const p = prefs.get(c.id);
+      return { ...c, userHidden: !!(p && p.hidden), userSort: p && p.sort_order != null ? p.sort_order : null };
+    });
+  }
   const parseExtra = s => { try { const e = JSON.parse(s || '{}'); return e && typeof e === 'object' ? e : {}; } catch (e) { return {}; } };
 
   function cleanFields(list) {
@@ -84,7 +93,7 @@ module.exports = function setup({ app, db, auth, adminOnly, str, bad, HttpError,
   }
 
   // ----- API -----
-  app.get('/api/categories', auth, (req, res) => res.json({ categories: allCats(), fieldDefs: FIELD_DEFS, units: UNITS, icons: ICONS }));
+  app.get('/api/categories', auth, (req, res) => res.json({ categories: catsForUser(req.user.id), fieldDefs: FIELD_DEFS, units: UNITS, icons: ICONS }));
 
   function readCatBody(b, existingId) {
     const name = str(b.name, { max: 60, required: true, label: 'Name' });
@@ -104,7 +113,7 @@ module.exports = function setup({ app, db, auth, adminOnly, str, bad, HttpError,
     db.prepare('INSERT INTO categories (id, name, icon, sort, hidden, fields, created_at, parent_id) VALUES (?,?,?,?,0,?,?,?)')
       .run(id, v.name, v.icon, maxSort + 10, JSON.stringify(v.fields), now(), parentId);
     if (other && other.sort <= maxSort + 10) db.prepare('UPDATE categories SET sort = ? WHERE id = ?').run(maxSort + 20, OTHER_ID);
-    res.status(201).json({ category: catOut(catRow(id)), categories: allCats() });
+    res.status(201).json({ category: catOut(catRow(id)), categories: catsForUser(req.user.id) });
   });
   app.put('/api/categories/:id', adminOnly, (req, res) => {
     const c = catRow(req.params.id);
@@ -119,7 +128,7 @@ module.exports = function setup({ app, db, auth, adminOnly, str, bad, HttpError,
     }
     db.prepare('UPDATE categories SET name = ?, icon = ?, fields = ?, hidden = ?, parent_id = ? WHERE id = ?')
       .run(v.name, v.icon, JSON.stringify(v.fields), hidden ? 1 : 0, parentId, c.id);
-    res.json({ category: catOut(catRow(c.id)), categories: allCats() });
+    res.json({ category: catOut(catRow(c.id)), categories: catsForUser(req.user.id) });
   });
   app.post('/api/categories/order', adminOnly, (req, res) => {
     const ids = Array.isArray(req.body.ids) ? req.body.ids.map(String) : null;
@@ -128,7 +137,42 @@ module.exports = function setup({ app, db, auth, adminOnly, str, bad, HttpError,
     const list = ids.filter(id => known.has(id));
     for (const id of known) if (!list.includes(id)) list.push(id);
     db.transaction(() => list.forEach((id, i) => db.prepare('UPDATE categories SET sort = ? WHERE id = ?').run((i + 1) * 10, id)))();
-    res.json({ categories: allCats() });
+    res.json({ categories: catsForUser(req.user.id) });
+  });
+
+  // ----- v2.5: each person's own category order and hidden categories -----
+  // Only this user's rows in user_category_prefs change. Categories, items and other users are never touched.
+  app.put('/api/me/category-order', auth, (req, res) => {
+    const ids = Array.isArray(req.body.ids) ? req.body.ids.map(String) : null;
+    if (!ids) throw bad('Bad order.');
+    const known = new Set(db.prepare('SELECT id FROM categories').all().map(r => r.id));
+    const list = [];
+    for (const id of ids) if (known.has(id) && !list.includes(id)) list.push(id);
+    if (!list.length) throw bad('Bad order.');
+    const up = db.prepare(`INSERT INTO user_category_prefs (user_id, category_id, sort_order, hidden, updated_at) VALUES (?, ?, ?, 0, ?)
+      ON CONFLICT(user_id, category_id) DO UPDATE SET sort_order = excluded.sort_order, updated_at = excluded.updated_at`);
+    const t = now();
+    db.transaction(() => list.forEach((id, i) => up.run(req.user.id, id, i, t)))();
+    res.json({ categories: catsForUser(req.user.id) });
+  });
+  app.put('/api/me/category-hidden', auth, (req, res) => {
+    const id = String(req.body.categoryId || '');
+    if (!catRow(id)) throw new HttpError(404, 'That category was not found.');
+    const hidden = req.body.hidden ? 1 : 0;
+    db.prepare(`INSERT INTO user_category_prefs (user_id, category_id, sort_order, hidden, updated_at) VALUES (?, ?, NULL, ?, ?)
+      ON CONFLICT(user_id, category_id) DO UPDATE SET hidden = excluded.hidden, updated_at = excluded.updated_at`)
+      .run(req.user.id, id, hidden, now());
+    res.json({ categories: catsForUser(req.user.id) });
+  });
+  // Reset this person's layout. Optional { ids: [...] } resets only those categories (one page); otherwise everything.
+  app.post('/api/me/category-prefs/reset', auth, (req, res) => {
+    if (Array.isArray(req.body && req.body.ids)) {
+      const del = db.prepare('DELETE FROM user_category_prefs WHERE user_id = ? AND category_id = ?');
+      db.transaction(() => req.body.ids.map(String).forEach(id => del.run(req.user.id, id)))();
+    } else {
+      db.prepare('DELETE FROM user_category_prefs WHERE user_id = ?').run(req.user.id);
+    }
+    res.json({ categories: catsForUser(req.user.id) });
   });
 
   // Quick "used some / got more" for length (wire, cable, pipe). Done on the server so two people at once don't overwrite each other.
@@ -174,5 +218,5 @@ module.exports = function setup({ app, db, auth, adminOnly, str, bad, HttpError,
     return n;
   }
 
-  return { allCats, catRow, readMaterial, applyMaterial, materialChanges, materialOut, exportCats, importCats, parseExtra, FIELD_DEFS, UNITS, ICONS };
+  return { allCats, catsForUser, catRow, readMaterial, applyMaterial, materialChanges, materialOut, exportCats, importCats, parseExtra, FIELD_DEFS, UNITS, ICONS };
 };
