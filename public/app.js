@@ -353,6 +353,7 @@
           : `<span class="card-qty">Qty: <b>${esc(mat ? qtyText(item) : fmtQty(item.quantity))}</b></span>`}
         ${item.isShopTool ? `<span class="card-shop">${shopPillHTML(item)}${item.checkedOut && item.checkedOutByName ? `<span class="card-shop-by">by ${esc(item.checkedOutByName)}</span>` : ''}</span>` : ''}
         ${item.location ? `<span class="card-loc">${ICONS.pin}${esc(item.location)}</span>` : ''}
+        ${item.deletePending ? '<span class="del-pending-badge small">Delete pending admin approval</span>' : ''}
       </div></a></li>`;
   }
   function searchBoxHTML(id, placeholder, value) {
@@ -1052,6 +1053,7 @@
     }
     app.innerHTML = `
       ${shopParts.top}
+      ${deletePendingHTML(item)}
       <article class="detail">
         ${item.photoUrl ? `<img class="detail-photo" src="${esc(item.photoUrl)}" alt="Photo of ${esc(item.name)}">` :
           `<div class="detail-photo photo-empty ${t.key}">${mat ? `<span class="cat-photo" aria-hidden="true">${esc(cat.icon)}</span>` : ICONS[t.key]}<span>No photo</span></div>`}
@@ -1081,10 +1083,11 @@
           <p class="detail-text">${item.location ? esc(item.location) : '<span class="muted">Not set</span>'}</p>
           <div class="field-label">Description</div>
           <p class="detail-text pre">${item.description ? esc(item.description) : '<span class="muted">None</span>'}</p>
-          <button type="button" class="btn btn-request btn-wide mb" id="reqItemBtn">${ICONS.clipboard}<span>Request ${mat ? 'more of this material' : 'this tool'}</span></button>
+          ${mat ? `<button type="button" class="btn btn-request btn-wide mb" id="reqItemBtn">${ICONS.clipboard}<span>Request more of this material</span></button>` : ''}
           <div class="action-row ${canDelete() ? '' : 'one'}">
             <a class="btn btn-primary ${t.key}" href="#/${t.path}/${encodeURIComponent(item.id)}/edit">Edit</a>
-            ${canDelete() ? '<button type="button" class="btn btn-danger" id="delBtn">Delete</button>' : ''}
+            ${canDelete() ? (item.deletePending ? '<button type="button" class="btn btn-danger" id="delBtn" disabled>Delete Requested</button>'
+              : `<button type="button" class="btn btn-danger" id="delBtn">${!mat && !isAdmin() ? 'Request Delete' : 'Delete'}</button>`) : ''}
           </div>
         </div>
       </article>
@@ -1123,6 +1126,11 @@
     }));
     const del = app.querySelector('#delBtn');
     if (del) del.addEventListener('click', async () => {
+      if (!mat && !isAdmin()) {
+        const sent = await requestItemDelete(item);
+        if (sent) await renderDetail(t, id);
+        return;
+      }
       if (!(await confirmBox(`Delete "${item.name}"? The boss will be told, and can bring it back if it was a mistake.`, 'Delete'))) return;
       try { await api('DELETE', 'items/' + encodeURIComponent(item.id)); itemCache.delete(item.id); toast('Deleted'); go(listHref); }
       catch (ex) { alert(ex.message); }
@@ -1741,6 +1749,7 @@
     const shopParts = shopDetailParts(item, checkouts);
     app.innerHTML = `
       ${shopParts.top}
+      ${deletePendingHTML(item)}
       <article class="detail eq-detail">
         ${item.photoUrl ? `<img class="detail-photo" src="${esc(item.photoUrl)}" alt="Photo of ${esc(item.name)}">` :
           `<div class="detail-photo photo-empty equipment">${ICONS.equipment}<span>No photo</span></div>`}
@@ -1760,7 +1769,6 @@
           <div class="eq-quick-actions">
             <button type="button" class="btn btn-issue-report btn-wide" id="reportIssueBtn">${ICONS.flag}<span>Report Issue / Down</span></button>
             <a class="btn btn-repair btn-wide" href="${base}/repair">${ICONS.wrench}<span>Request a repair</span></a>
-            <button type="button" class="btn btn-request btn-wide" id="reqEqBtn">${ICONS.clipboard}<span>Request equipment / parts</span></button>
           </div>
           ${issuesSectionHTML(issuesData)}
           ${open.length ? `<section class="repairs-open"><h3>Repair requests</h3>${open.map(r => repairCardHTML(r, { admin: isAdmin() })).join('')}</section>` : ''}
@@ -1787,7 +1795,8 @@
       ${shopParts.bottom}
       <div class="action-row">
         <a class="btn btn-primary equipment" href="${base}/edit">Edit</a>
-        <button type="button" class="btn btn-danger" id="delBtn">Delete</button>
+        ${item.deletePending ? '<button type="button" class="btn btn-danger" id="delBtn" disabled>Delete Requested</button>'
+          : `<button type="button" class="btn btn-danger" id="delBtn">${isAdmin() ? 'Delete' : 'Request Delete'}</button>`}
       </div>`;
     const out = app.querySelector('#qtyOut');
     app.querySelectorAll('.qty-btn').forEach(b => b.addEventListener('click', async () => {
@@ -1797,11 +1806,6 @@
     if (shopParts.top) wireShopButtons(app, () => item, () => renderEquipmentDetail(t, id));
     const rib = app.querySelector('#reportIssueBtn');
     if (rib) rib.addEventListener('click', () => openReportIssueModal(item, () => renderEquipmentDetail(t, id)));
-    const reb = app.querySelector('#reqEqBtn');
-    if (reb) reb.addEventListener('click', () => openNewRequestModal({
-      itemId: item.id, itemName: item.name, categoryType: 'equipment', unit: 'each',
-      jobsite: item.checkedOut ? (item.checkoutLocation || item.location || '') : (item.location || '')
-    }));
     app.querySelectorAll('[data-resolve-issue]').forEach(btn => btn.addEventListener('click', () => {
       const iss = issuesData.open.find(x => String(x.id) === btn.dataset.resolveIssue);
       if (iss) openResolveIssueModal(iss, () => renderEquipmentDetail(t, id));
@@ -1813,6 +1817,11 @@
       try { await api('DELETE', 'records/' + encodeURIComponent(b.dataset.delRec)); toast('Entry deleted'); renderEquipmentDetail(t, id); } catch (ex) { toast(ex.message); }
     }));
     app.querySelector('#delBtn').addEventListener('click', async () => {
+      if (!isAdmin()) {
+        const sent = await requestItemDelete(item);
+        if (sent) await renderEquipmentDetail(t, id);
+        return;
+      }
       if (!(await confirmBox(`Delete "${item.name}"? The boss will be told, and can bring it back if it was a mistake.`, 'Delete'))) return;
       try { await api('DELETE', 'items/' + encodeURIComponent(item.id)); itemCache.delete(item.id); toast('Deleted'); go('#/equipment'); }
       catch (ex) { alert(ex.message); }
@@ -2000,6 +2009,53 @@
     });
   }
 
+  // ---------- v2.10.3: crew delete requests for tools & equipment ----------
+  function deletePendingHTML(item) {
+    const d = item && item.deletePending;
+    if (!d) return '';
+    return `<div class="del-pending-box" role="status"><b class="del-pending-badge">Delete pending admin approval</b>
+      <span>Requested by <b>${esc(d.requestedByName)}</b>, ${esc(fmtWhen(d.createdAt))}${d.reason ? ` — “${esc(d.reason)}”` : ''}. It stays in the roster until an admin approves.</span></div>`;
+  }
+  async function requestItemDelete(item) {
+    const what = item.type === 'equipment' ? 'equipment' : 'tool';
+    const res = await openShopModal({
+      title: 'Request Delete',
+      okLabel: 'Send Delete Request',
+      okClass: 'shop-del',
+      body: `<p class="del-ask">Ask an admin to delete <b>${esc(item.name)}</b>?</p>
+        <p class="hint">This will send a delete request to an Admin. The ${what} will stay in the roster until it is approved.</p>
+        <div class="field">
+          <label for="delReason">Reason <span class="hint">(optional — e.g. lost, broken beyond repair, sold)</span></label>
+          <input id="delReason" type="text" maxlength="500" placeholder="Why should it be deleted?">
+        </div>`,
+      read(m) { return { reason: m.querySelector('#delReason').value.trim() }; }
+    });
+    if (!res) return false;
+    try {
+      await api('DELETE', 'items/' + encodeURIComponent(item.id), { reason: res.reason });
+      itemCache.delete(item.id);
+      toast('Delete request sent to an admin');
+      refreshUnread();
+      return true;
+    } catch (ex) { alert(ex.message); return ex.status === 409; }
+  }
+  function itemDeleteCardHTML(d) {
+    const what = d.itemType === 'equipment' ? (d.itemIsShop ? 'Shop Equipment' : 'Equipment') : (d.itemIsShop ? 'Shop Tool' : 'Tool');
+    const href = `#/${d.itemType === 'equipment' ? 'equipment' : 'tools'}/${encodeURIComponent(d.itemId)}`;
+    return `<div class="approval-card item-del-card" data-idr="${esc(d.id)}">
+      <div class="rc-tags"><span class="kind-tag kind-approval">Delete approval needed</span><span class="kind-tag">${esc(what)}</span></div>
+      <p class="ap-text"><b>${esc(d.requestedByName)}</b> asks to <b>delete</b> the ${d.itemType === 'equipment' ? 'equipment' : 'tool'}
+        <a href="${href}"><b>${esc(d.itemName)}</b></a>${d.itemLocation ? ` — ${esc(d.itemLocation)}` : ''}</p>
+      ${d.reason ? `<p class="reason">Why: “${esc(d.reason)}”</p>` : '<p class="reason muted">No reason given.</p>'}
+      <p class="muted small">Asked ${esc(fmtWhen(d.createdAt))}. It stays in the roster until you approve.</p>
+      <label class="sr-only" for="idn-${esc(d.id)}">Note</label>
+      <input type="text" class="ap-note" id="idn-${esc(d.id)}" maxlength="500" placeholder="Note to ${esc(firstName(d.requestedByName))} (optional)">
+      <div class="two-btns"><button type="button" class="btn btn-danger" data-idr-decide="1">✓ Approve Delete</button>
+        <button type="button" class="btn btn-light" data-idr-decide="0">✕ Deny</button></div>
+      ${errorBox('idrErr-' + esc(d.id))}
+    </div>`;
+  }
+
   // ---------- approvals ("Needs your OK") ----------
   const FIELD_ROWS = [['kind', 'Type'], ['doneDate', 'Date'], ['meter', 'Hours/miles'], ['work', 'What was done'], ['performedBy', 'Done by'], ['cost', 'Cost']];
   function fieldVal(k, v, unit) {
@@ -2040,9 +2096,11 @@
   async function renderNeedsOk(el, onChange) {
     const ib = await api('GET', 'inbox');
     S.inbox = ib.counts;
-    if (!ib.approvals.length && !ib.repairs.length) { el.innerHTML = ''; return; }
+    const dels = ib.itemDeletes || [];
+    if (!ib.approvals.length && !ib.repairs.length && !dels.length) { el.innerHTML = ''; return; }
     el.innerHTML = `<section class="needs-ok">
       <h2>${ICONS.bell} Needs your OK</h2>
+      ${dels.map(itemDeleteCardHTML).join('')}
       ${ib.approvals.map(approvalCardHTML).join('')}
       ${ib.repairs.map(r => repairCardHTML(r, { admin: true, showItem: true })).join('')}
     </section>`;
@@ -2054,6 +2112,19 @@
         try {
           await api('POST', `change-requests/${encodeURIComponent(card.dataset.cr)}/decide`, { approve, note });
           toast(approve ? 'Approved — the record was changed' : 'Denied');
+          await onChange();
+        } catch (ex) { showError(card.querySelector('.error-box'), ex.message); }
+      });
+    }));
+    el.querySelectorAll('[data-idr-decide]').forEach(b => b.addEventListener('click', async () => {
+      const card = b.closest('[data-idr]'), approve = b.dataset.idrDecide === '1';
+      const note = card.querySelector('.ap-note').value.trim();
+      if (approve && !(await confirmBox('Approve this delete? It will be removed from the roster (you can restore it from Notifications).', 'Approve Delete'))) return;
+      if (!approve && !(await confirmBox('Deny this delete request? It stays in the roster, and they will be told.', 'Deny'))) return;
+      await withBusy(b, async () => {
+        try {
+          await api('POST', `item-delete-requests/${encodeURIComponent(card.dataset.idr)}/decide`, { approve, note });
+          toast(approve ? 'Approved — removed from the roster' : 'Denied — kept in the roster');
           await onChange();
         } catch (ex) { showError(card.querySelector('.error-box'), ex.message); }
       });
@@ -2206,6 +2277,11 @@
       else if (n.kind === 'checkin') { text = `${who} checked ${name} back in`; line2 = `Back at <b>${esc(d.location || 'Shop')}</b>` + (d.from ? ` (was at ${esc(d.from)})` : ''); }
       else line2 = `Qty ${fmtQty(sn.quantity)}${u}${sn.length != null ? ` — Length ${fmtQty(sn.length)} ${esc(sn.lengthUnit || 'ft')}` : ''}${sn.location ? ' — ' + esc(sn.location) : ''}`;
       if (sn.categoryName) line2 = `<span class="notif-cat">${esc(sn.categoryName)}</span> ${line2}`;
+    } else if (n.kind === 'approval' && d.itemDelete) {
+      text = `${who} asks to <b>delete</b> the ${n.itemType === 'equipment' ? 'equipment' : 'tool'} ${name}`;
+      line2 = d.reason ? `“${esc(d.reason)}”` : '';
+      if (n.refStatus && n.refStatus.status !== 'pending') line2 += `${line2 ? '<br>' : ''}<b>${n.refStatus.status === 'approved' ? 'Approved' : 'Denied'} by ${esc(n.refStatus.by)}</b>`;
+      else line2 += `${line2 ? '<br>' : ''}<b class="waiting">Waiting for admin OK</b>`;
     } else if (n.kind === 'approval') {
       text = `${who} asks to ${d.kind === 'delete' ? 'delete' : 'change'} a record on ${name}`;
       line2 = `${d.kind === 'delete' ? '' : esc((d.changes || []).join(', ')) + ' — '}“${esc(d.reason || '')}”`;
@@ -2414,14 +2490,19 @@
   const SHOP_KINDS = ['tool', 'equipment'];
   const shopState = { tool: { filter: 'all', q: '' }, equipment: { filter: 'all', q: '' } };
   ICONS.shop = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 9.5 12 3l9 6.5V11H3V9.5zM5 12h14v9H5v-9zm3 2v5h3v-5H8zm5 0v5h3v-5h-3z"/></svg>';
+  ICONS.cart = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 3h3.2l.6 2H21l-2.4 8H8.1l-.3 1.2c-.1.4.2.8.6.8H19v2H8.4a2.6 2.6 0 0 1-2.5-3.3L7 10 4.7 5H2V3zm6 15a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm9 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM13 6v2h-2v2h2v2h2v-2h2V8h-2V6h-2z"/></svg>';
+  let newToolOpen = 0;
+  // A "New Tool Purchase" request = a tool request not tied to any tool the company already owns.
+  function isNewToolPurchase(r) { return r.categoryType === 'tool' && !r.itemId; }
   function toolsTabsHTML(active, tools, t) {
     t = t || TYPES.tool;
     const eq = t.key === 'equipment';
     const shop = (tools || []).filter(i => i.isShopTool);
     const out = shop.filter(i => i.checkedOut).length;
-    return `<nav class="shop-tabs" aria-label="${eq ? 'Equipment' : 'Tools'} sections">
+    return `<nav class="shop-tabs ${eq ? '' : 'tools-3'}" aria-label="${eq ? 'Equipment' : 'Tools'} sections">
       <a class="shop-tab ${active === 'all' ? 'on' : ''}" href="#/${t.path}" ${active === 'all' ? 'aria-current="page"' : ''}>${ICONS[t.key]}<span>All ${t.many}</span></a>
       <a class="shop-tab ${active === 'shop' ? 'on' : ''}" href="#/${t.path}/shop" ${active === 'shop' ? 'aria-current="page"' : ''}>${ICONS.shop}<span>Shop ${t.many}</span>${shop.length ? `<span class="shop-tab-count">${shop.length}</span>` : ''}${out ? `<span class="shop-tab-out">${out} out</span>` : ''}</a>
+      ${eq ? '' : `<a class="shop-tab request-new ${active === 'request' ? 'on' : ''}" href="#/tools/request-new" ${active === 'request' ? 'aria-current="page"' : ''}>${ICONS.cart}<span>Request New Tool</span>${newToolOpen ? `<span class="shop-tab-count">${newToolOpen}</span>` : ''}</a>`}
     </nav>`;
   }
   function fmtDayShort(ts) {
@@ -3427,26 +3508,27 @@
   async function openNewRequestModal(prefill) {
     prefill = prefill || {};
     const locs = await knownLocations();
+    const buy = !!prefill.newToolPurchase;
     const res = await openShopModal({
-      title: 'New Material / Tool Request',
+      title: buy ? 'Request New Tool Purchase' : 'New Material / Tool Request',
       okLabel: 'Submit Request',
       okClass: 'shop-out',
       body: `
         <div class="field">
-          <label for="mrName">Item needed</label>
-          <input id="mrName" type="text" maxlength="140" placeholder="e.g. 2x4x8 Studs, 14&quot; Diamond Blade…" value="${esc(prefill.itemName || '')}">
+          <label for="mrName">${buy ? 'Tool name' : 'Item needed'}</label>
+          <input id="mrName" type="text" maxlength="140" placeholder="${buy ? 'e.g. Milwaukee M18 Hammer Drill' : 'e.g. 2x4x8 Studs, 14&quot; Diamond Blade…'}" value="${esc(prefill.itemName || '')}">
         </div>
         <div class="mr-form-row">
           <div class="field">
             <label for="mrQty">Quantity</label>
             <input id="mrQty" type="number" inputmode="decimal" min="0.01" step="any" value="${esc(prefill.quantity || 1)}">
           </div>
-          <div class="field">
+          ${buy ? '' : `<div class="field">
             <label for="mrUnit">Unit</label>
             <input id="mrUnit" type="text" maxlength="30" placeholder="each, boxes, ft…" value="${esc(prefill.unit || 'each')}">
-          </div>
+          </div>`}
         </div>
-        <div class="field">
+        ${buy ? `<p class="hint ntp-hint">For a tool the company does not own yet. It will be tagged <b>New Tool Purchase</b> in Requests.</p>` : `<div class="field">
           <label for="mrType">Category</label>
           <select id="mrType">
             <option value="material" ${(prefill.categoryType || 'material') === 'material' ? 'selected' : ''}>Material</option>
@@ -3454,9 +3536,9 @@
             <option value="equipment" ${prefill.categoryType === 'equipment' ? 'selected' : ''}>Equipment</option>
             <option value="other" ${prefill.categoryType === 'other' ? 'selected' : ''}>Other</option>
           </select>
-        </div>
+        </div>`}
         <div class="field">
-          <label for="mrSite">Jobsite / Where needed</label>
+          <label for="mrSite">${buy ? 'Jobsite / Needed for' : 'Jobsite / Where needed'}</label>
           <input id="mrSite" type="text" maxlength="120" placeholder="e.g. Oak St Bridge" value="${esc(prefill.jobsite || '')}">
           ${locs.length ? `<div class="shop-loc-chips">${locs.slice(0, 6).map(l => `<button type="button" class="shop-loc-chip" data-pick-loc="${esc(l)}">${esc(l)}</button>`).join('')}</div>` : ''}
         </div>
@@ -3468,8 +3550,8 @@
           </div>
         </div>
         <div class="field">
-          <label for="mrNotes">Notes <span class="hint">(optional)</span></label>
-          <input id="mrNotes" type="text" maxlength="500" placeholder="Brand, spec, needed by tomorrow AM…">
+          <label for="mrNotes">${buy ? 'Details / Why needed' : 'Notes'} <span class="hint">(optional)</span></label>
+          <input id="mrNotes" type="text" maxlength="500" placeholder="${buy ? 'Brand, model, store link, or reason…' : 'Brand, spec, needed by tomorrow AM…'}">
         </div>`,
       wire(m) {
         const siteIn = m.querySelector('#mrSite');
@@ -3477,15 +3559,15 @@
       },
       read(m, err) {
         const itemName = m.querySelector('#mrName').value.trim();
-        if (!itemName) { err.textContent = 'Please enter the item needed.'; err.hidden = false; m.querySelector('#mrName').focus(); return false; }
+        if (!itemName) { err.textContent = buy ? 'Please enter the tool name.' : 'Please enter the item needed.'; err.hidden = false; m.querySelector('#mrName').focus(); return false; }
         const quantity = parseFloat(m.querySelector('#mrQty').value);
         if (!isFinite(quantity) || quantity <= 0) { err.textContent = 'Quantity must be greater than 0.'; err.hidden = false; m.querySelector('#mrQty').focus(); return false; }
         return {
-          itemId: prefill.itemId || null,
+          itemId: buy ? null : (prefill.itemId || null),
           itemName,
           quantity,
-          unit: m.querySelector('#mrUnit').value.trim() || 'each',
-          categoryType: m.querySelector('#mrType').value,
+          unit: buy ? 'each' : (m.querySelector('#mrUnit').value.trim() || 'each'),
+          categoryType: buy ? 'tool' : m.querySelector('#mrType').value,
           jobsite: m.querySelector('#mrSite').value.trim(),
           urgency: m.querySelector('input[name="mrUrg"]:checked').value,
           notes: m.querySelector('#mrNotes').value.trim()
@@ -3497,7 +3579,7 @@
       const r = await api('POST', 'material-requests', res);
       S.requestCounts = r.counts;
       refreshUnread();
-      toast('Request submitted');
+      toast(buy ? 'New tool purchase request submitted' : 'Request submitted');
       return r.request;
     } catch (ex) { alert(ex.message); return null; }
   }
@@ -3562,6 +3644,7 @@
           <div class="mr-card-head">
             <span class="mr-item-name">${esc(r.itemName)}</span>
             <span class="mr-badges">
+              ${isNewToolPurchase(r) ? '<span class="mr-ntp-pill">New Tool Purchase</span>' : ''}
               ${r.urgency === 'urgent' ? '<span class="mr-urg-pill">URGENT</span>' : ''}
               <span class="mr-status-pill ${r.status}">${statusLabel[r.status] || r.status}</span>
             </span>
@@ -3598,6 +3681,114 @@
         try {
           await api('PATCH', `material-requests/${encodeURIComponent(id)}/status`, { status });
           toast('Marked ' + (statusLabel[status] || status));
+          refreshUnread();
+          await load();
+        } catch (ex) { toast(ex.message); }
+      });
+    });
+
+    pageRefresh = load;
+    await load();
+  }
+
+  // ---------- v2.10.3: Request New Tool Purchase (Tools department) ----------
+  const MR_STATUS_LABEL = { requested: 'Requested', ordered: 'Ordered', delivered: 'Delivered', canceled: 'Canceled' };
+  function mrActionsHTML(r) {
+    if (r.status === 'requested') return `
+            <button type="button" class="btn mr-act-btn ordered" data-mr-set="${r.id}:ordered">Mark Ordered</button>
+            <button type="button" class="btn mr-act-btn delivered" data-mr-set="${r.id}:delivered">Mark Delivered</button>
+            <button type="button" class="btn btn-light mr-act-btn cancel" data-mr-set="${r.id}:canceled">Cancel</button>`;
+    if (r.status === 'ordered') return `
+            <button type="button" class="btn mr-act-btn delivered" data-mr-set="${r.id}:delivered">Mark Delivered</button>
+            <button type="button" class="btn btn-light mr-act-btn" data-mr-set="${r.id}:requested">Back to Requested</button>
+            <button type="button" class="btn btn-light mr-act-btn cancel" data-mr-set="${r.id}:canceled">Cancel</button>`;
+    return `<button type="button" class="btn btn-light mr-act-btn" data-mr-set="${r.id}:requested">Reopen</button>`;
+  }
+  function newToolCardHTML(r) {
+    const open = r.status === 'requested' || r.status === 'ordered';
+    return `<li class="mr-card ntp-card status-${r.status} ${r.urgency === 'urgent' && open ? 'is-urgent' : ''}">
+          <div class="mr-card-head">
+            <span class="mr-item-name">${esc(r.itemName)}</span>
+            <span class="mr-badges">
+              <span class="mr-ntp-pill">New Tool Purchase</span>
+              ${r.urgency === 'urgent' ? '<span class="mr-urg-pill">URGENT</span>' : ''}
+              <span class="mr-status-pill ${r.status}">${MR_STATUS_LABEL[r.status] || r.status}</span>
+            </span>
+          </div>
+          <div class="mr-meta-row">
+            <span class="mr-qty">Qty: <b>${esc(fmtQty(r.quantity))}</b></span>
+            ${r.jobsite ? `<span class="mr-site">${ICONS.pin}${esc(r.jobsite)}</span>` : ''}
+          </div>
+          ${r.notes ? `<p class="mr-notes">“${esc(r.notes)}”</p>` : ''}
+          <div class="mr-by">Requested by <b>${esc(r.requestedByName)}</b> · ${esc(fmtWhen(r.createdAt))}${r.updatedByName && r.updatedAt !== r.createdAt ? ` · Updated by <b>${esc(r.updatedByName)}</b>` : ''}</div>
+          <div class="mr-actions">${mrActionsHTML(r)}</div>
+        </li>`;
+  }
+
+  async function renderNewToolRequests() {
+    setHeader('Request New Tool', '#/tools');
+    let activeTab = 'open';
+    let requests = [];
+    app.innerHTML = `
+      <div id="ntpTabs">${toolsTabsHTML('request', [], TYPES.tool)}</div>
+      <section class="panel ntp-intro">
+        <h2>${ICONS.cart} Request a New Tool Purchase</h2>
+        <p class="hint">Need a tool the company doesn't have yet? Ask for it to be bought here. Tools the company already owns are checked out instead.</p>
+        <button type="button" class="btn btn-primary tool btn-wide" id="ntpNewBtn">${ICONS.plus}<span>Request New Tool Purchase</span></button>
+      </section>
+      <h3 class="ntp-list-title">New Tool Purchase Requests</h3>
+      <div class="mr-tabs" id="ntpFilters"></div>
+      <ul class="mr-list" id="ntpList"></ul>
+      <p class="hint ntp-foot">These also show up in <a href="#/material-requests">Requests</a>, tagged <b>New Tool Purchase</b>.</p>`;
+    const tabsEl = app.querySelector('#ntpTabs');
+    const filtersEl = app.querySelector('#ntpFilters');
+    const listEl = app.querySelector('#ntpList');
+
+    function paint() {
+      const n = st => requests.filter(r => r.status === st).length;
+      const openN = requests.filter(r => r.status === 'requested' || r.status === 'ordered').length;
+      newToolOpen = openN;
+      tabsEl.innerHTML = toolsTabsHTML('request', [], TYPES.tool);
+      const tabs = [
+        { k: 'open', l: 'Open', n: openN },
+        { k: 'requested', l: 'Requested', n: n('requested') },
+        { k: 'ordered', l: 'Ordered', n: n('ordered') },
+        { k: 'delivered', l: 'Delivered', n: n('delivered') },
+        { k: 'all', l: 'All', n: requests.length }
+      ];
+      filtersEl.innerHTML = tabs.map(tb =>
+        `<button type="button" class="shop-filter ${activeTab === tb.k ? 'on' : ''}" data-ntp-tab="${tb.k}">${tb.l} <span class="shop-filter-n">${tb.n}</span></button>`
+      ).join('');
+      filtersEl.querySelectorAll('[data-ntp-tab]').forEach(b => b.addEventListener('click', () => { activeTab = b.dataset.ntpTab; paint(); }));
+      const shown = requests.filter(r => activeTab === 'all' ? true : activeTab === 'open' ? (r.status === 'requested' || r.status === 'ordered') : r.status === activeTab);
+      listEl.innerHTML = shown.length ? shown.map(newToolCardHTML).join('')
+        : `<li class="empty"><p class="muted">No ${activeTab === 'all' ? '' : activeTab + ' '}new tool purchase requests right now.</p></li>`;
+    }
+
+    async function load() {
+      const [r, tools] = await Promise.all([
+        api('GET', 'material-requests?status=all'),
+        api('GET', 'items?type=tool').catch(() => ({ items: [] }))
+      ]);
+      requests = (r.requests || []).filter(isNewToolPurchase);
+      S.requestCounts = r.counts || S.requestCounts;
+      paint();
+      tabsEl.innerHTML = toolsTabsHTML('request', tools.items || [], TYPES.tool);
+    }
+
+    app.querySelector('#ntpNewBtn').addEventListener('click', async () => {
+      const created = await openNewRequestModal({ newToolPurchase: true });
+      if (created) { activeTab = 'open'; await load(); }
+    });
+
+    listEl.addEventListener('click', async e => {
+      const btn = e.target.closest('[data-mr-set]');
+      if (!btn) return;
+      const [id, status] = btn.dataset.mrSet.split(':');
+      withBusy(btn, async () => {
+        try {
+          await api('PATCH', `material-requests/${encodeURIComponent(id)}/status`, { status });
+          toast('Marked ' + (MR_STATUS_LABEL[status] || status));
           refreshUnread();
           await load();
         } catch (ex) { toast(ex.message); }
@@ -3755,6 +3946,8 @@
         if (!parts[1]) await renderPeople();
         else if (parts[1] === 'new') renderAddPerson();
         else await renderPerson(parts[1]);
+      } else if (parts[0] === 'tools' && parts[1] === 'request-new' && parts.length === 2) {
+        await renderNewToolRequests();
       } else if ((parts[0] === 'tools' || parts[0] === 'equipment') && parts[1] === 'shop' && parts.length === 2) {
         await renderShopTools(byPath[parts[0]]);
       } else if (byPath[parts[0]]) {

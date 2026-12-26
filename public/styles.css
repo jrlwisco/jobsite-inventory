@@ -1921,3 +1921,21 @@ html[data-theme="light"] .alert-row-meta { color: #64748b; }
 .past-notif-head .btn:disabled { opacity: .45; cursor: default; }
 .notif-list { transition: opacity .18s ease, transform .18s ease; }
 .notif-list.notif-clearing { opacity: 0; transform: translateY(-6px); }
+
+/* ---------- v2.10.3: Request New Tool + delete pending approval ---------- */
+.shop-tabs.tools-3 .shop-tab.request-new { grid-column: 1 / -1; }
+.shop-tab.request-new:not(.on) { border-color: #38bdf8; }
+html[data-theme="light"] .shop-tab.request-new:not(.on) { border-color: #0369a1; }
+.ntp-intro h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
+.ntp-intro h2 svg { width: 26px; height: 26px; flex: none; }
+.ntp-intro .btn { margin-top: 10px; }
+.ntp-list-title { margin: 16px 2px 8px; }
+.ntp-foot { margin: 10px 2px; }
+.ntp-hint { margin: 0 0 12px; }
+.mr-ntp-pill { display: inline-block; font-size: .78rem; font-weight: 900; padding: 2px 8px; border-radius: 20px; background: #0369a1; color: #fff; border: 1px solid #38bdf8; white-space: nowrap; }
+html[data-theme="light"] .mr-ntp-pill { background: #e0f2fe; color: #075985; border-color: #0369a1; }
+.del-pending-badge { display: inline-block; font-size: .85rem; font-weight: 900; padding: 3px 10px; border-radius: 20px; background: #b45309; color: #fff; border: 1px solid #f59e0b; }
+.del-pending-badge.small { font-size: .78rem; padding: 2px 8px; align-self: flex-start; }
+.del-pending-box { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; margin: 0 0 12px; padding: 10px 12px; border-radius: var(--radius); border: 2px solid #f59e0b; background: rgba(245,158,11,.12); }
+html[data-theme="light"] .del-pending-box { background: #fff7e6; border-color: #b45309; }
+.shop-btn.shop-del { background: linear-gradient(180deg, #dc2626 0%, #b91c1c 100%); border-color: #ef4444; color: #fff; }

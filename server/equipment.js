@@ -293,7 +293,8 @@ module.exports = function equipment(ctx) {
   // ---------- "Needs your OK" (admins) and "My requests" (everyone) ----------
   function inboxCounts() {
     return {
-      approvals: db.prepare("SELECT COUNT(*) c FROM change_requests WHERE status = 'pending'").get().c,
+      approvals: db.prepare("SELECT COUNT(*) c FROM change_requests WHERE status = 'pending'").get().c
+        + db.prepare("SELECT COUNT(*) c FROM item_delete_requests d JOIN items i ON i.id = d.item_id WHERE d.status = 'pending' AND i.deleted_at IS NULL").get().c,
       repairs: db.prepare("SELECT COUNT(*) c FROM repair_requests r JOIN items i ON i.id = r.item_id WHERE r.status IN ('open','in_progress') AND i.deleted_at IS NULL").get().c,
       down: db.prepare("SELECT COUNT(*) c FROM repair_requests r JOIN items i ON i.id = r.item_id WHERE r.status IN ('open','in_progress') AND r.urgency = 'down' AND i.deleted_at IS NULL").get().c
     };
@@ -305,6 +306,11 @@ module.exports = function equipment(ctx) {
   app.get('/api/inbox', adminOnly, (req, res) => {
     res.json({
       approvals: db.prepare("SELECT * FROM change_requests WHERE status = 'pending' ORDER BY created_at").all().map(c => withItemName(crOut(c))),
+      itemDeletes: db.prepare("SELECT d.*, i.name AS item_name, i.type AS item_type, i.location AS item_location, i.thumb AS item_thumb, i.is_shop_tool FROM item_delete_requests d JOIN items i ON i.id = d.item_id WHERE d.status = 'pending' AND i.deleted_at IS NULL ORDER BY d.created_at").all().map(d => ({
+        id: d.id, itemId: d.item_id, reason: d.reason || '', requestedByName: d.requested_by_name, createdAt: d.created_at,
+        itemName: d.item_name, itemType: d.item_type, itemLocation: d.item_location || '', itemIsShop: !!d.is_shop_tool,
+        itemThumbUrl: d.item_thumb ? 'api/photos/' + d.item_thumb : ''
+      })),
       repairs: db.prepare(`SELECT r.* FROM repair_requests r JOIN items i ON i.id = r.item_id WHERE r.status IN ('open','in_progress') AND i.deleted_at IS NULL
         ORDER BY CASE r.urgency WHEN 'down' THEN 0 WHEN 'soon' THEN 1 ELSE 2 END, r.created_at`).all().map(r => repairOut(r, true)),
       counts: inboxCounts()

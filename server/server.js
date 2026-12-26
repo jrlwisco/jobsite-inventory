@@ -328,6 +328,7 @@ function itemOut(r) {
     id: r.id, type: r.type, name: r.name, quantity: r.quantity, location: r.location, description: r.description,
     photoUrl: r.photo ? 'api/photos/' + r.photo : '', thumbUrl: r.thumb ? 'api/photos/' + r.thumb : '',
     createdAt: r.created_at, createdByName: r.created_by_name || '', updatedAt: r.updated_at, updatedByName: r.updated_by_name || '',
+    ...(['tool', 'equipment'].includes(r.type) ? { deletePending: pendingItemDelete(r.id) } : {}),
     ...cats.materialOut(r),
     ...(['tool', 'equipment'].includes(r.type) ? shopOut(r) : {}),
     ...(r.type === 'equipment' ? (() => {
@@ -451,6 +452,7 @@ function eventText(e, snap, d) {
     case 'meter_low': return { title: `${e.actor_name} entered LOWER ${d.unit} than before`, body: `${snap.name}: ${fmtNum(d.from)} → ${fmtNum(d.to)} ${d.unit}` };
     case 'record': return { title: `${e.actor_name} logged ${d.kind === 'repair' ? 'a repair' : 'maintenance'}`, body: `${snap.name}: ${d.work || ''}`.slice(0, 180) };
     case 'record_edit': return { title: `${e.actor_name} changed a ${d.kind === 'repair' ? 'repair' : 'maintenance'} record`, body: `${snap.name}: ${(d.changes || []).join(', ')}` };
+    case 'approval': if (d.itemDelete) return { title: `Approval needed: ${e.actor_name} asks to delete ${snap.type === 'equipment' ? 'equipment' : 'a tool'}`, body: `${line}${d.reason ? ' — "' + d.reason + '"' : ''}`.slice(0, 220) };
     case 'approval': return { title: `Approval needed: ${e.actor_name} asks to ${d.kind === 'delete' ? 'delete' : 'change'} a record`, body: `${snap.name}: ${d.kind === 'delete' ? (d.summary || '') : (d.changes || []).join(', ')}${d.reason ? ' — "' + d.reason + '"' : ''}`.slice(0, 220) };
     case 'repair': return { title: `Repair requested${d.urgency === 'down' ? ' — DOWN' : d.urgency === 'soon' ? ' — soon' : ''}: ${snap.name}`, body: `${e.actor_name}: ${d.problem || ''}`.slice(0, 200) };
     case 'request_result': return { title: `Your change was ${d.approved ? 'approved' : 'not approved'}`, body: `${snap.name} — by ${e.actor_name}${d.note ? ': ' + d.note : ''}` };
@@ -643,13 +645,66 @@ app.post('/api/items/:id/checkin', auth, (req, res) => {
   res.json({ item: itemOut(row) });
 });
 
+// v2.10.3: pending crew delete requests for tools & equipment.
+function pendingItemDelete(itemId) {
+  const d = db.prepare("SELECT * FROM item_delete_requests WHERE item_id = ? AND status = 'pending' ORDER BY created_at LIMIT 1").get(String(itemId));
+  return d ? { id: d.id, reason: d.reason || '', requestedById: d.requested_by ?? null, requestedByName: d.requested_by_name, createdAt: d.created_at } : null;
+}
+function itemDeleteRequestOut(d) {
+  const it = db.prepare('SELECT id, name, type, location, thumb, deleted_at, is_shop_tool FROM items WHERE id = ?').get(d.item_id) || {};
+  return {
+    id: d.id, itemId: d.item_id, reason: d.reason || '', status: d.status,
+    requestedById: d.requested_by ?? null, requestedByName: d.requested_by_name, createdAt: d.created_at,
+    decidedByName: d.decided_by_name || '', decidedAt: d.decided_at || null, decisionNote: d.decision_note || '',
+    itemName: it.name || '(removed)', itemType: it.type || '', itemLocation: it.location || '',
+    itemIsShop: !!it.is_shop_tool, itemThumbUrl: it.thumb ? 'api/photos/' + it.thumb : '', itemDeleted: !!it.deleted_at
+  };
+}
+function closePendingItemDeletes(itemId, status, byName, note) {
+  db.prepare("UPDATE item_delete_requests SET status = ?, decided_by_name = ?, decided_at = ?, decision_note = ? WHERE item_id = ? AND status = 'pending'")
+    .run(status, byName, now(), note || null, String(itemId));
+}
+
 // Delete = hide. The item (and photo) is kept so an admin can restore it from Notifications.
+// v2.10.3: a non-admin deleting a Tool or Equipment (incl. shop tools/equipment) only files a delete request;
+// the item stays in the roster until an admin approves it.
 app.delete('/api/items/:id', auth, (req, res) => {
   const old = getItem(req.params.id);
   if (!old) throw new HttpError(404, 'That item was not found. It may have been deleted.');
+  const needsApproval = req.user.role !== 'admin' && ['tool', 'equipment'].includes(old.type);
+  if (needsApproval) {
+    const existing = pendingItemDelete(old.id);
+    if (existing) throw new HttpError(409, 'A delete request for this ' + (old.type === 'equipment' ? 'equipment' : 'tool') + ' is already waiting for admin approval.');
+    const reason = str((req.body && req.body.reason) || '', { max: 500, label: 'Reason' });
+    const id = crypto.randomUUID();
+    db.prepare('INSERT INTO item_delete_requests (id, item_id, reason, requested_by, requested_by_name, created_at) VALUES (?,?,?,?,?,?)')
+      .run(id, old.id, reason, req.user.id, req.user.name, now());
+    recordEvent('approval', old, req.user, { kind: 'delete', itemDelete: true, reason }, { refId: id });
+    return res.status(202).json({ ok: true, pendingApproval: true, item: itemOut(getItem(old.id)) });
+  }
   db.prepare('UPDATE items SET deleted_at = ?, deleted_by_name = ? WHERE id = ?').run(now(), req.user.name, old.id);
+  closePendingItemDeletes(old.id, 'approved', req.user.name, 'Deleted by admin');
   recordEvent('delete', old, req.user);
   res.json({ ok: true });
+});
+
+app.post('/api/item-delete-requests/:id/decide', adminOnly, (req, res) => {
+  const d = db.prepare('SELECT * FROM item_delete_requests WHERE id = ?').get(String(req.params.id));
+  if (!d) throw new HttpError(404, 'Delete request not found.');
+  if (d.status !== 'pending') throw new HttpError(409, 'This delete request was already ' + d.status + ' by ' + (d.decided_by_name || 'someone') + '.');
+  const approve = !!(req.body && req.body.approve);
+  const note = str((req.body && req.body.note) || '', { max: 500, label: 'Note' });
+  const item = db.prepare('SELECT * FROM items WHERE id = ?').get(d.item_id);
+  if (approve && (!item || item.deleted_at)) throw new HttpError(409, 'That item is already deleted.');
+  db.transaction(() => {
+    db.prepare('UPDATE item_delete_requests SET status = ?, decided_by_name = ?, decided_at = ?, decision_note = ? WHERE id = ?')
+      .run(approve ? 'approved' : 'denied', req.user.name, now(), note || null, d.id);
+    if (approve) db.prepare('UPDATE items SET deleted_at = ?, deleted_by_name = ? WHERE id = ?').run(now(), d.requested_by_name, item.id);
+  })();
+  if (approve) recordEvent('delete', item, req.user, { requestedBy: d.requested_by_name, approvedDelete: true });
+  if (item && d.requested_by && d.requested_by !== req.user.id)
+    recordEvent('request_result', item, req.user, { approved: approve, note, kind: 'delete', itemDelete: true }, { recipientId: d.requested_by, refId: d.id });
+  res.json({ request: itemDeleteRequestOut(db.prepare('SELECT * FROM item_delete_requests WHERE id = ?').get(d.id)) });
 });
 
 app.post('/api/items/:id/restore', adminOnly, (req, res) => {
@@ -710,7 +765,8 @@ app.get('/api/notifications', auth, (req, res) => {
 function refStatusOf(e) {
   if (!e.ref_id) return null;
   if (e.kind === 'approval') {
-    const r = db.prepare('SELECT status, decided_by_name, decision_note FROM change_requests WHERE id = ?').get(e.ref_id);
+    const r = db.prepare('SELECT status, decided_by_name, decision_note FROM change_requests WHERE id = ?').get(e.ref_id)
+      || db.prepare('SELECT status, decided_by_name, decision_note FROM item_delete_requests WHERE id = ?').get(e.ref_id);
     return r ? { status: r.status, by: r.decided_by_name, note: r.decision_note } : null;
   }
   if (e.kind === 'repair') {

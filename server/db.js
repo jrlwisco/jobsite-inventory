@@ -417,6 +417,26 @@ function openDb(dataDir) {
       db.pragma('user_version = 12');
     })();
   }
+  if (db.pragma('user_version', { simple: true }) < 13) {
+    // v2.10.3: crew delete requests for tools & equipment (admin must approve). Additive only (new table).
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS item_delete_requests (
+          id TEXT PRIMARY KEY,
+          item_id TEXT NOT NULL,
+          reason TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','denied')),
+          requested_by INTEGER,
+          requested_by_name TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          decided_by_name TEXT, decided_at INTEGER, decision_note TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idr_item ON item_delete_requests(item_id, status);
+        CREATE INDEX IF NOT EXISTS idr_status ON item_delete_requests(status, created_at);
+      `);
+      db.pragma('user_version = 13');
+    })();
+  }
   return db;
 }
 module.exports = { openDb };
