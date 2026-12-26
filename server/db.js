@@ -7,6 +7,7 @@ function openDb(dataDir) {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(path.join(dataDir, 'photos'), { recursive: true });
   fs.mkdirSync(path.join(dataDir, 'chat'), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, 'issues'), { recursive: true });
   const db = new Database(path.join(dataDir, 'inventory.db'));
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
@@ -346,6 +347,65 @@ function openDb(dataDir) {
         upd.run(first, last, r.id);
       }
       db.pragma('user_version = 10');
+    })();
+  }
+  if (db.pragma('user_version', { simple: true }) < 11) {
+    // v2.10.0: Material & Tool Requests, Equipment Issues (with photos), Equipment Service Schedule, and Overdue Check-Out settings.
+    // 100% additive: new columns with safe defaults, new tables, and default settings rows.
+    db.transaction(() => {
+      const cols = db.prepare('PRAGMA table_info(items)').all().map(c => c.name);
+      const add = (name, def) => { if (!cols.includes(name)) db.exec(`ALTER TABLE items ADD COLUMN ${name} ${def}`); };
+      add('service_interval_days', 'INTEGER');
+      add('service_interval_meter', 'REAL');
+      add('next_service_date', 'TEXT');
+      add('next_service_meter', 'REAL');
+
+      db.exec(`
+        INSERT OR IGNORE INTO settings (key, value) VALUES ('shop_tool_overdue_days', '7');
+        INSERT OR IGNORE INTO settings (key, value) VALUES ('shop_equipment_overdue_days', '14');
+        INSERT OR IGNORE INTO settings (key, value) VALUES ('service_due_soon_days', '7');
+        INSERT OR IGNORE INTO settings (key, value) VALUES ('service_due_soon_hours', '25');
+
+        CREATE TABLE IF NOT EXISTS material_requests (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          item_id TEXT,
+          item_name TEXT NOT NULL,
+          category_type TEXT NOT NULL DEFAULT 'material' CHECK (category_type IN ('material','tool','equipment','other')),
+          quantity REAL NOT NULL DEFAULT 1,
+          unit TEXT NOT NULL DEFAULT 'each',
+          jobsite TEXT NOT NULL DEFAULT '',
+          urgency TEXT NOT NULL DEFAULT 'normal' CHECK (urgency IN ('normal','urgent')),
+          notes TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'requested' CHECK (status IN ('requested','ordered','delivered','canceled')),
+          requested_by_id INTEGER,
+          requested_by_name TEXT NOT NULL,
+          updated_by_id INTEGER,
+          updated_by_name TEXT NOT NULL DEFAULT '',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS mr_status ON material_requests(status, created_at);
+        CREATE INDEX IF NOT EXISTS mr_item ON material_requests(item_id);
+
+        CREATE TABLE IF NOT EXISTS equipment_issues (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          item_id TEXT NOT NULL,
+          severity TEXT NOT NULL CHECK (severity IN ('attention','down')),
+          description TEXT NOT NULL,
+          photo_path TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','resolved')),
+          reported_by_id INTEGER,
+          reported_by_name TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          resolved_by_id INTEGER,
+          resolved_by_name TEXT NOT NULL DEFAULT '',
+          resolved_at INTEGER,
+          resolution_note TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS eq_issues_item ON equipment_issues(item_id, status);
+        CREATE INDEX IF NOT EXISTS eq_issues_status ON equipment_issues(status, created_at);
+      `);
+      db.pragma('user_version = 11');
     })();
   }
   return db;

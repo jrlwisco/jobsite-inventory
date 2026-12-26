@@ -1591,3 +1591,325 @@ html[data-theme="light"] .auto-user-preview {
   background: #f1f5f9; border-color: #94a3b8; color: #111418;
 }
 html[data-theme="light"] .auto-user-preview b { color: #92400e; }
+
+/* ---------- v2.10.0: Jobsites, Material & Tool Requests, Equipment Issues, Overdue & Service Alerts ---------- */
+
+/* Home Quick Tiles (Jobsites & Requests) */
+.home-quick-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.quick-tile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 14px;
+  min-height: 76px;
+  border-radius: 16px;
+  text-decoration: none;
+  background: linear-gradient(180deg, #232830 0%, #1a1e24 100%);
+  border: 2px solid #3c4450;
+  color: #f3f5f8;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 3px 0 rgba(0,0,0,.35);
+}
+.quick-tile:active { transform: translateY(1px); }
+.qt-ico {
+  width: 44px; height: 44px; flex: none; border-radius: 12px;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(245, 158, 11, .16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, .35);
+}
+.quick-tile.requests .qt-ico {
+  background: rgba(56, 189, 248, .14); color: #38bdf8; border-color: rgba(56, 189, 248, .35);
+}
+.qt-ico svg { width: 24px; height: 24px; }
+.qt-text { display: flex; flex-direction: column; min-width: 0; }
+.qt-label { font-size: 1.05rem; font-weight: 800; line-height: 1.15; }
+.qt-sub { font-size: .82rem; font-weight: 600; color: #a8b2c1; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qt-urgent { color: #f87171; font-weight: 800; }
+
+/* Overdue Day Counter Badge */
+.shop-days-badge.is-overdue {
+  background: #b91c1c;
+  color: #ffffff;
+  border-color: #ef4444;
+  font-weight: 900;
+}
+
+/* Equipment Issue & Service Badges */
+.eq-badges-row {
+  display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px;
+}
+.issue-badge, .svc-badge {
+  display: inline-flex; align-items: center; gap: 5px; align-self: flex-start;
+  padding: 3px 9px; border-radius: 999px;
+  font-size: .78rem; font-weight: 900; letter-spacing: .3px; text-transform: uppercase;
+  border: 1.5px solid transparent; margin: 2px 4px 2px 0;
+}
+.issue-badge svg, .svc-badge svg { width: 14px; height: 14px; }
+.issue-badge.big, .svc-badge.big { font-size: .88rem; padding: 5px 12px; }
+.issue-badge.down { background: #b91c1c; color: #fff; border-color: #f87171; }
+.issue-badge.attention { background: #b45309; color: #fff; border-color: #fbbf24; }
+.svc-badge.overdue { background: #991b1b; color: #fee2e2; border-color: #ef4444; }
+.svc-badge.due_soon { background: #92400e; color: #fef3c7; border-color: #f59e0b; }
+
+.svc-banner {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 11px 13px; border-radius: 12px; margin: 8px 0 12px;
+  font-size: .92rem; line-height: 1.35; border: 2px solid;
+}
+.svc-banner svg { width: 20px; height: 20px; flex: none; margin-top: 2px; }
+.svc-banner.overdue { background: rgba(185, 28, 28, .22); border-color: #ef4444; color: #fecaca; }
+.svc-banner.due_soon { background: rgba(180, 83, 9, .22); border-color: #f59e0b; color: #fde68a; }
+
+/* Equipment Quick Actions & Report Issue Button */
+.eq-quick-actions { display: grid; gap: 10px; margin: 12px 0; }
+.btn-issue-report {
+  background: linear-gradient(180deg, #dc2626 0%, #b91c1c 100%);
+  border-color: #ef4444; color: #fff;
+}
+.btn-request {
+  background: linear-gradient(180deg, #0284c7 0%, #0369a1 100%);
+  border-color: #38bdf8; color: #fff;
+}
+.mb { margin-bottom: 12px; }
+
+/* Open & Resolved Issues on Equipment Detail */
+.issues-section { margin: 14px 0; }
+.issues-section h3 { margin: 0 0 10px; font-size: 1.05rem; color: #fca5a5; }
+.issues-list { display: grid; gap: 10px; }
+.issue-card {
+  background: #1a1e24; border: 2px solid #3c4450; border-left: 5px solid #f59e0b;
+  border-radius: 14px; padding: 12px 14px;
+}
+.issue-card.down { border-left-color: #ef4444; }
+.issue-card.resolved { opacity: .82; border-left-color: #22c55e; }
+.issue-card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+.issue-sev-pill {
+  display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
+  font-size: .75rem; font-weight: 900; text-transform: uppercase; letter-spacing: .3px;
+}
+.issue-sev-pill.down { background: #b91c1c; color: #fff; }
+.issue-sev-pill.attention { background: #d97706; color: #111; }
+.issue-meta { font-size: .82rem; color: #a8b2c1; }
+.issue-desc { margin: 4px 0 8px; font-size: 1rem; font-weight: 600; color: #f3f5f8; overflow-wrap: anywhere; }
+.issue-thumb {
+  display: block; max-width: 150px; max-height: 120px; border-radius: 10px;
+  border: 2px solid #3c4450; object-fit: cover; margin: 6px 0 10px; cursor: pointer;
+}
+.issue-card-actions { display: flex; gap: 8px; margin-top: 6px; }
+.issue-resolve-btn { min-height: 44px; padding: 6px 14px; font-size: .92rem; }
+.issue-resolved-meta { font-size: .84rem; color: #86efac; margin-top: 4px; }
+.issues-resolved-hist { margin-top: 10px; }
+
+/* Issue Modal Photo Picker & Out-of-Service Checkout Warning */
+.issue-photo-pick-row { display: flex; gap: 8px; align-items: center; }
+.issue-photo-btn, .issue-photo-clear { min-height: 46px; padding: 6px 14px; font-size: .95rem; }
+.issue-photo-prev { margin-top: 8px; }
+.issue-photo-prev img { max-width: 140px; max-height: 110px; border-radius: 10px; border: 2px solid #4b5563; }
+.oos-checkout-warn {
+  display: flex; gap: 10px; align-items: flex-start;
+  background: rgba(185, 28, 28, .28); border: 2px solid #ef4444; color: #fee2e2;
+  border-radius: 12px; padding: 11px 12px; margin-bottom: 12px; font-size: .92rem;
+}
+.oos-checkout-warn svg { width: 22px; height: 22px; flex: none; color: #f87171; margin-top: 2px; }
+.oos-warn-sub { margin-top: 3px; font-weight: 700; color: #fff; }
+.oos-warn-hint { margin-top: 3px; font-size: .82rem; color: #fecaca; }
+
+/* Service Schedule Box in Equipment Form */
+.svc-sched-box {
+  background: #1a1e24; border: 2px solid #3c4450; border-radius: 14px;
+  padding: 12px 14px; margin: 14px 0;
+}
+.svc-sched-box summary { font-weight: 800; cursor: pointer; font-size: 1rem; }
+.svc-sched-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+
+/* Feature 1: Jobsites List & Detail */
+.site-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.site-card {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 14px 16px; border-radius: 16px; text-decoration: none;
+  background: linear-gradient(180deg, #22272f 0%, #191d23 100%);
+  border: 2px solid #3b4350; color: #f3f5f8;
+  box-shadow: 0 2px 0 rgba(0,0,0,.3);
+}
+.site-card.has-alert { border-left: 5px solid #ef4444; }
+.site-card.is-shop { border-left: 5px solid #22c55e; }
+.site-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.site-card-name { display: inline-flex; align-items: center; gap: 7px; font-size: 1.18rem; font-weight: 800; min-width: 0; }
+.site-card-name svg { width: 20px; height: 20px; color: #fbbf24; flex: none; }
+.site-shop-tag {
+  font-size: .72rem; font-weight: 900; text-transform: uppercase; letter-spacing: .4px;
+  padding: 2px 7px; border-radius: 6px; background: rgba(34, 197, 94, .2); color: #86efac; border: 1px solid #22c55e;
+}
+.site-card-total { font-size: 1rem; font-weight: 800; color: #fbbf24; flex: none; }
+.site-pills, .site-warns { display: flex; flex-wrap: wrap; gap: 6px; }
+.site-pill {
+  font-size: .8rem; font-weight: 700; padding: 3px 9px; border-radius: 8px;
+  background: #2b323d; color: #e2e8f0; border: 1px solid #444e5e;
+}
+.site-pill.eq { border-color: #22c55e; color: #bbf7d0; }
+.site-pill.st { border-color: #f59e0b; color: #fde68a; }
+.site-pill.tl { border-color: #38bdf8; color: #bae6fd; }
+.site-pill.mt { border-color: #fb923c; color: #fed7aa; }
+.site-warn {
+  font-size: .76rem; font-weight: 900; text-transform: uppercase; padding: 3px 8px; border-radius: 999px;
+}
+.site-warn.down, .site-warn.over { background: #b91c1c; color: #fff; }
+.site-warn.att, .site-warn.svc { background: #b45309; color: #fff; }
+
+.site-hero {
+  background: linear-gradient(180deg, #22272f 0%, #191d23 100%);
+  border: 2px solid #3c4450; border-radius: 16px; padding: 14px 16px; margin-bottom: 16px;
+}
+.site-hero-top { display: flex; align-items: center; gap: 8px; }
+.site-hero h2 { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-size: 1.3rem; }
+.site-hero h2 svg { color: #fbbf24; }
+.site-hero p { margin: 4px 0 0; }
+.site-group { margin-bottom: 18px; }
+.site-group-title {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 10px;
+  font-size: 1rem; font-weight: 900; text-transform: uppercase; letter-spacing: .5px; color: #fbbf24;
+}
+.site-group-n {
+  background: rgba(245,158,11,.2); color: #fbbf24; border: 1px solid rgba(245,158,11,.45);
+  border-radius: 999px; padding: 1px 8px; font-size: .8rem;
+}
+.site-items-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.site-item-card {
+  background: #1c2026; border: 2px solid #38404d; border-radius: 14px; overflow: hidden;
+}
+.site-item-card.is-overdue, .site-item-card.is-down { border-left: 5px solid #ef4444; }
+.site-item-main {
+  display: flex; gap: 12px; align-items: center; padding: 12px; text-decoration: none; color: inherit;
+}
+.site-item-actions { padding: 0 12px 12px; }
+.site-item-actions .btn { width: 100%; min-height: 46px; font-size: .96rem; }
+
+/* Feature 2: Material & Tool Requests */
+.mr-top-bar { margin-bottom: 12px; }
+.mr-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.mr-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.mr-card {
+  background: linear-gradient(180deg, #22272f 0%, #191d23 100%);
+  border: 2px solid #3b4350; border-left: 5px solid #f59e0b;
+  border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 8px;
+}
+.mr-card.status-ordered { border-left-color: #38bdf8; }
+.mr-card.status-delivered { border-left-color: #22c55e; opacity: .88; }
+.mr-card.status-canceled { border-left-color: #64748b; opacity: .72; }
+.mr-card.is-urgent { border-color: #ef4444; border-left-color: #ef4444; }
+.mr-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.mr-item-name { font-size: 1.15rem; font-weight: 800; color: #f3f5f8; overflow-wrap: anywhere; }
+.mr-badges { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; flex: none; }
+.mr-status-pill {
+  font-size: .74rem; font-weight: 900; text-transform: uppercase; letter-spacing: .3px;
+  padding: 3px 9px; border-radius: 999px;
+}
+.mr-status-pill.requested { background: #f59e0b; color: #111; }
+.mr-status-pill.ordered { background: #0284c7; color: #fff; }
+.mr-status-pill.delivered { background: #16a34a; color: #fff; }
+.mr-status-pill.canceled { background: #475569; color: #e2e8f0; }
+.mr-urg-pill {
+  font-size: .74rem; font-weight: 900; text-transform: uppercase; letter-spacing: .3px;
+  padding: 3px 8px; border-radius: 999px; background: #dc2626; color: #fff;
+}
+.mr-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: .95rem; }
+.mr-site { display: inline-flex; align-items: center; gap: 4px; color: #fbbf24; font-weight: 700; }
+.mr-site svg { width: 17px; height: 17px; }
+.mr-notes { margin: 0; font-size: .92rem; color: #cbd5e1; font-style: italic; }
+.mr-by { font-size: .8rem; color: #94a3b8; }
+.mr-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.mr-act-btn { min-height: 42px; padding: 6px 13px; font-size: .88rem; border-radius: 10px; }
+.mr-act-btn.ordered { background: #0284c7; border-color: #38bdf8; color: #fff; }
+.mr-act-btn.delivered { background: #16a34a; border-color: #22c55e; color: #fff; }
+.mr-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* Feature 4: Unified Active Alerts Panel & Threshold Settings */
+.alerts-panel { margin-bottom: 16px; border: 2px solid #475569; }
+.alerts-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.alerts-head h2 { margin: 0; display: inline-flex; align-items: center; gap: 8px; }
+.alerts-total-pill {
+  background: #dc2626; color: #fff; font-size: .82rem; font-weight: 900;
+  padding: 3px 10px; border-radius: 999px;
+}
+.alert-group { margin-top: 12px; }
+.alert-group-title {
+  display: flex; align-items: center; gap: 6px; margin: 0 0 8px;
+  font-size: .88rem; font-weight: 900; text-transform: uppercase; letter-spacing: .4px; color: #fbbf24;
+}
+.alert-group-title.down, .alert-group-title.overdue { color: #f87171; }
+.alert-group-title svg { width: 17px; height: 17px; }
+.alert-items { display: grid; gap: 8px; }
+.alert-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 11px 12px; border-radius: 12px; text-decoration: none;
+  background: #171b21; border: 1.5px solid #38404d; border-left: 4px solid #f59e0b;
+  color: #f3f5f8;
+}
+.alert-row.down, .alert-row.overdue, .alert-row.svc-overdue, .alert-row.urgent { border-left-color: #ef4444; }
+.alert-row-main { min-width: 0; flex: 1; }
+.alert-row-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.alert-item-name { font-weight: 800; font-size: .98rem; }
+.alert-row-sub { font-size: .86rem; color: #cbd5e1; margin-top: 3px; overflow-wrap: anywhere; }
+.alert-row-meta { font-size: .78rem; color: #94a3b8; margin-top: 2px; }
+.alert-go { font-size: 1.4rem; font-weight: 800; color: #94a3b8; flex: none; }
+.alert-set-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+
+/* Light mode overrides for v2.10.0 */
+html[data-theme="light"] .quick-tile {
+  background: linear-gradient(180deg, #ffffff 0%, #eef2f6 100%);
+  border-color: #9aa6b5; color: #111418;
+  box-shadow: inset 0 1px 0 #fff, 0 2px 0 rgba(17,24,39,.1);
+}
+html[data-theme="light"] .qt-ico { background: #fef3c7; color: #b45309; border-color: #f59e0b; }
+html[data-theme="light"] .quick-tile.requests .qt-ico { background: #e0f2fe; color: #0369a1; border-color: #38bdf8; }
+html[data-theme="light"] .qt-sub { color: #475569; }
+html[data-theme="light"] .qt-urgent { color: #b91c1c; }
+html[data-theme="light"] .shop-days-badge.is-overdue { background: #b91c1c; color: #fff; border-color: #991b1b; }
+html[data-theme="light"] .svc-banner.overdue { background: #fee2e2; border-color: #dc2626; color: #7f1d1d; }
+html[data-theme="light"] .svc-banner.due_soon { background: #fef3c7; border-color: #d97706; color: #78350f; }
+html[data-theme="light"] .issues-section h3 { color: #b91c1c; }
+html[data-theme="light"] .issue-card { background: #ffffff; border-color: #aeb8c5; }
+html[data-theme="light"] .issue-desc { color: #111418; }
+html[data-theme="light"] .issue-meta { color: #475569; }
+html[data-theme="light"] .issue-resolved-meta { color: #166534; }
+html[data-theme="light"] .oos-checkout-warn { background: #fee2e2; border-color: #dc2626; color: #7f1d1d; }
+html[data-theme="light"] .oos-warn-sub { color: #7f1d1d; }
+html[data-theme="light"] .oos-warn-hint { color: #991b1b; }
+html[data-theme="light"] .svc-sched-box { background: #f8fafc; border-color: #aeb8c5; }
+html[data-theme="light"] .site-card {
+  background: #ffffff; border-color: #aeb8c5; color: #111418;
+  box-shadow: 0 2px 0 rgba(17,24,39,.08);
+}
+html[data-theme="light"] .site-card-name svg, html[data-theme="light"] .site-hero h2 svg { color: #b45309; }
+html[data-theme="light"] .site-card-total { color: #b45309; }
+html[data-theme="light"] .site-shop-tag { background: #dcfce7; color: #166534; border-color: #16a34a; }
+html[data-theme="light"] .site-pill { background: #f1f5f9; color: #1e293b; border-color: #cbd5e1; }
+html[data-theme="light"] .site-pill.eq { background: #dcfce7; color: #166534; border-color: #86efac; }
+html[data-theme="light"] .site-pill.st { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+html[data-theme="light"] .site-pill.tl { background: #e0f2fe; color: #075985; border-color: #7dd3fc; }
+html[data-theme="light"] .site-pill.mt { background: #ffedd5; color: #9a3412; border-color: #fdba74; }
+html[data-theme="light"] .site-hero { background: #ffffff; border-color: #aeb8c5; }
+html[data-theme="light"] .site-group-title { color: #92400e; }
+html[data-theme="light"] .site-group-n { background: #fef3c7; color: #92400e; border-color: #f59e0b; }
+html[data-theme="light"] .site-item-card { background: #ffffff; border-color: #aeb8c5; }
+html[data-theme="light"] .mr-card { background: #ffffff; border-color: #aeb8c5; color: #111418; }
+html[data-theme="light"] .mr-item-name { color: #111418; }
+html[data-theme="light"] .mr-site { color: #b45309; }
+html[data-theme="light"] .mr-notes { color: #334155; }
+html[data-theme="light"] .mr-by { color: #475569; }
+html[data-theme="light"] .btn-issue-report { background: linear-gradient(180deg, #dc2626 0%, #b91c1c 100%); border-color: #991b1b; color: #fff; }
+html[data-theme="light"] .btn-request { background: linear-gradient(180deg, #0284c7 0%, #0369a1 100%); border-color: #075985; color: #fff; }
+html[data-theme="light"] .mr-act-btn.ordered { background: #0284c7; border-color: #0369a1; color: #fff; }
+html[data-theme="light"] .mr-act-btn.delivered { background: #16a34a; border-color: #15803d; color: #fff; }
+html[data-theme="light"] .alerts-panel { border-color: #9aa6b5; }
+html[data-theme="light"] .alert-group-title { color: #92400e; }
+html[data-theme="light"] .alert-group-title.down, html[data-theme="light"] .alert-group-title.overdue { color: #b91c1c; }
+html[data-theme="light"] .alert-row { background: #f8fafc; border-color: #cbd5e1; color: #111418; }
+html[data-theme="light"] .alert-row-sub { color: #334155; }
+html[data-theme="light"] .alert-row-meta { color: #64748b; }
+
+@media (max-width: 420px) {
+  .svc-sched-grid, .alert-set-grid { grid-template-columns: 1fr; }
+}

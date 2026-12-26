@@ -25,7 +25,11 @@
     people: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.6" fill="currentColor"/><circle cx="17" cy="9" r="2.8" fill="currentColor"/><path fill="currentColor" d="M1.5 20a7.5 7.5 0 0 1 15 0zM15.5 20a6 6 0 0 0-1.6-4.3A5.6 5.6 0 0 1 22.5 20z"/></svg>',
     bell: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2z"/></svg>',
     trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2zM6 9h12l-1 12H7L6 9z"/></svg>',
-    refresh: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    refresh: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    clipboard: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 2h6a2 2 0 0 1 2 2h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2-2zm0 2v2h6V4H9zm-1 7h8v2H8v-2zm0 4h6v2H8v-2z"/></svg>',
+    alert: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2 1 21h22L12 2zm0 4.5 7.5 13h-15L12 6.5zM11 10v5h2v-5h-2zm0 6.5v2h2v-2h-2z"/></svg>',
+    flag: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 3v18h2v-7h11l-2.5-4.5L18 5H7V3H5z"/></svg>',
+    check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>'
   };
 
   const app = document.getElementById('app');
@@ -39,7 +43,7 @@
   const banner = document.getElementById('offlineBanner');
   let backTarget = '#/';
   const searchState = { home: '', material: { q: '', loc: '' }, tool: { q: '', loc: '' }, equipment: { q: '', loc: '', needs: false } };
-  const S = { user: null, settings: {}, setupNeeded: false, setupCodeRequired: false, lastPassword: '', unread: 0, chatUnread: 0, inbox: null };
+  const S = { user: null, settings: {}, setupNeeded: false, setupCodeRequired: false, lastPassword: '', unread: 0, alertCount: 0, chatUnread: 0, inbox: null, requestCounts: null };
   let pageRefresh = null;
   const itemCache = new Map(); // last-seen items, used to show details when offline // set by pages that can quietly reload their data
 
@@ -97,15 +101,20 @@
     setBadge(S.unread);
     setChatBadge(S.chatUnread);
   }
+  function bellTotal() {
+    return (S.unread || 0) + (S.alertCount || 0);
+  }
   function syncAppBadge() {
-    const total = (S.unread || 0) + (S.chatUnread || 0);
+    const total = bellTotal() + (S.chatUnread || 0);
     if (S.user && navigator.setAppBadge) { (total ? navigator.setAppBadge(total) : navigator.clearAppBadge()).catch(() => {}); }
   }
-  function setBadge(n) {
+  function setBadge(n, alerts) {
     S.unread = n || 0;
-    bellBadge.hidden = !S.unread;
-    bellBadge.textContent = S.unread > 99 ? '99+' : String(S.unread);
-    bellBtn.setAttribute('aria-label', S.unread ? `Notifications, ${S.unread} new` : 'Notifications');
+    if (typeof alerts === 'number') S.alertCount = alerts;
+    const total = bellTotal();
+    bellBadge.hidden = !total;
+    bellBadge.textContent = total > 99 ? '99+' : String(total);
+    bellBtn.setAttribute('aria-label', total ? `Alerts and notifications, ${total} active` : 'Alerts and notifications');
     syncAppBadge();
   }
   function setChatBadge(n) {
@@ -119,12 +128,12 @@
     if (!S.user || S.user.mustChangePassword) return;
     try {
       const r = await api('GET', 'notifications/unread');
-      setBadge(r.unread);
+      setBadge(r.unread, typeof r.alertCount === 'number' ? r.alertCount : S.alertCount);
       if (typeof r.chatUnread === 'number') setChatBadge(r.chatUnread);
     } catch (e) { /* ignore */ }
   }
   chatBtn.addEventListener('click', () => go('#/chat'));
-  bellBtn.addEventListener('click', () => go(isAdmin() ? '#/notifications' : '#/requests'));
+  bellBtn.addEventListener('click', () => go('#/notifications'));
   backBtn.addEventListener('click', () => go(backTarget));
   acctBtn.addEventListener('click', () => go('#/account'));
 
@@ -216,7 +225,7 @@
 
   async function loadState() {
     const s = await api('GET', 'state');
-    S.user = s.user; S.settings = s.settings || S.settings; S.setupNeeded = s.setupNeeded; S.setupCodeRequired = s.setupCodeRequired; S.setupLocalOnly = !!s.setupLocalOnly; S.unread = s.unread || 0; S.chatUnread = s.chatUnread || 0; S.inbox = s.inbox || null;
+    S.user = s.user; S.settings = s.settings || S.settings; S.setupNeeded = s.setupNeeded; S.setupCodeRequired = s.setupCodeRequired; S.setupLocalOnly = !!s.setupLocalOnly; S.unread = s.unread || 0; S.alertCount = s.alertCount || 0; S.chatUnread = s.chatUnread || 0; S.inbox = s.inbox || null; S.requestCounts = s.requestCounts || null;
     if (s.categories) { S.cats = s.categories; S.fieldDefs = s.fieldDefs; S.units = s.units; S.icons = s.icons; }
   }
   async function loadCats() {
@@ -339,7 +348,7 @@
         <span class="card-name">${esc(item.name) || '(no name)'}</span>
         ${len ? `<span class="card-len">Length: <b>${esc(len)}</b></span>` : ''}
         ${spec ? `<span class="card-spec">${esc(spec)}</span>` : ''}
-        ${t.key === 'equipment' ? `${statusBadge(item.repairStatus)}
+        ${t.key === 'equipment' ? `${issueBadgeHTML(item)}${serviceBadgeHTML(item)}${statusBadge(item.repairStatus)}
           <span class="card-qty">${ICONS.gauge}<b>${item.meterValue != null ? fmtMeter(item.meterValue, item.meterUnit) : 'No ' + item.meterUnit + ' yet'}</b></span>`
           : `<span class="card-qty">Qty: <b>${esc(mat ? qtyText(item) : fmtQty(item.quantity))}</b></span>`}
         ${item.isShopTool ? `<span class="card-shop">${shopPillHTML(item)}${item.checkedOut && item.checkedOutByName ? `<span class="card-shop-by">by ${esc(item.checkedOutByName)}</span>` : ''}</span>` : ''}
@@ -518,6 +527,22 @@
           <label><input type="radio" name="themeChoice" value="light"><span>Light mode</span></label>
         </div>
       </section>
+      ${isAdmin() ? `<section class="panel alert-settings-panel">
+        <h2>Overdue Check-Out Alerts</h2>
+        <p class="hint">Automatically flag checked-out Shop Tools and Shop Equipment as overdue after this many days.</p>
+        <div class="alert-set-grid">
+          <div class="field">
+            <label for="setToolDays">Shop Tools (days)</label>
+            <input id="setToolDays" type="number" inputmode="numeric" min="1" max="365" value="${esc((S.settings && S.settings.shopToolOverdueDays) || 7)}">
+          </div>
+          <div class="field">
+            <label for="setEqDays">Shop Equipment (days)</label>
+            <input id="setEqDays" type="number" inputmode="numeric" min="1" max="365" value="${esc((S.settings && S.settings.shopEquipmentOverdueDays) || 14)}">
+          </div>
+        </div>
+        ${errorBox('alertSetErr')}
+        <button type="button" class="btn btn-primary btn-wide" id="saveAlertSetBtn">Save alert thresholds</button>
+      </section>` : ''}
       <a class="btn btn-light btn-wide mb" href="#/account/password">Change my password</a>
       <button type="button" class="btn btn-wide" id="logoutBtn">Sign out</button>
       <p class="hint center mt">You stay signed in on this device for 30 days. Sign out if this is a shared device.</p>`;
@@ -542,6 +567,16 @@
         <a class="big-btn material" href="#/materials">${ICONS.material}<span class="bb-text"><span class="big-label">Materials</span><span class="big-count" id="nMat">&nbsp;</span></span></a>
         <a class="big-btn tool" href="#/tools">${ICONS.tool}<span class="bb-text"><span class="big-label">Tools</span><span class="big-count" id="nTool">&nbsp;</span></span></a>
         <a class="big-btn equipment" href="#/equipment">${ICONS.equipment}<span class="bb-text"><span class="big-label">Equipment &amp; Maintenance</span><span class="big-count" id="nEq">&nbsp;</span></span></a>
+        <div class="home-quick-grid">
+          <a class="quick-tile jobsites" href="#/jobsites">
+            <span class="qt-ico">${ICONS.pin}</span>
+            <span class="qt-text"><span class="qt-label">Jobsites</span><span class="qt-sub" id="nSites">&nbsp;</span></span>
+          </a>
+          <a class="quick-tile requests" href="#/material-requests">
+            <span class="qt-ico">${ICONS.clipboard}</span>
+            <span class="qt-text"><span class="qt-label">Requests</span><span class="qt-sub" id="nReqs">&nbsp;</span></span>
+          </a>
+        </div>
         ${isAdmin() ? `<div class="admin-links">
           <a class="btn btn-light" href="#/people">${ICONS.people}<span>People</span></a>
           <a class="btn btn-light" href="#/backup">${ICONS.box}<span>Backup</span></a></div>` : ''}
@@ -561,12 +596,35 @@
       const r = await api('GET', 'items');
       items = r.items; items.forEach(i => itemCache.set(i.id, i));
       const nm = items.filter(i => i.type === 'material').length, nt = items.filter(i => i.type === 'tool').length;
-      const eq = items.filter(i => i.type === 'equipment'), ne = eq.length, broken = eq.filter(i => i.repairStatus).length;
+      const eq = items.filter(i => i.type === 'equipment'), ne = eq.length;
+      const downOrBroken = eq.filter(i => i.issueHealth === 'down' || i.issueHealth === 'attention' || i.repairStatus).length;
       const a = app.querySelector('#nMat'), b = app.querySelector('#nTool'), c = app.querySelector('#nEq');
       if (a) a.textContent = `${nm} ${nm === 1 ? 'item' : 'items'}`;
       if (b) b.textContent = `${nt} ${nt === 1 ? 'item' : 'items'}`;
-      if (c) c.textContent = `${ne} ${ne === 1 ? 'machine' : 'machines'}${broken ? ` · ${broken} need${broken === 1 ? 's' : ''} repair` : ''}`;
-      if (isAdmin()) { try { const st = await api('GET', 'state'); S.inbox = st.inbox; setBadge(st.unread); } catch (e) { /* ignore */ } paintNeedsOk(); }
+      if (c) c.textContent = `${ne} ${ne === 1 ? 'machine' : 'machines'}${downOrBroken ? ` · ${downOrBroken} flagged` : ''}`;
+      const siteSet = new Set();
+      items.forEach(i => {
+        const raw = (i.isShopTool && i.checkedOut && i.checkoutLocation) ? i.checkoutLocation : (i.location || '');
+        const k = raw.trim().replace(/\s+/g, ' ').toLowerCase();
+        if (k) siteSet.add(k);
+      });
+      const ns = app.querySelector('#nSites');
+      if (ns) ns.textContent = `${siteSet.size} active ${siteSet.size === 1 ? 'site' : 'sites'}`;
+      try {
+        const st = await api('GET', 'state');
+        S.settings = st.settings || S.settings;
+        S.inbox = st.inbox;
+        S.requestCounts = st.requestCounts || null;
+        setBadge(st.unread, st.alertCount);
+        const nr = app.querySelector('#nReqs');
+        if (nr && st.requestCounts) {
+          const rc = st.requestCounts;
+          nr.innerHTML = rc.open
+            ? `${rc.open} open${rc.urgentOpen ? ` · <span class="qt-urgent">${rc.urgentOpen} urgent</span>` : ''}`
+            : 'No open requests';
+        }
+      } catch (e) { /* ignore */ }
+      if (isAdmin()) paintNeedsOk();
       update(searchState.home);
     }
     wireSearch(app, 'homeSearch', update);
@@ -1023,6 +1081,7 @@
           <p class="detail-text">${item.location ? esc(item.location) : '<span class="muted">Not set</span>'}</p>
           <div class="field-label">Description</div>
           <p class="detail-text pre">${item.description ? esc(item.description) : '<span class="muted">None</span>'}</p>
+          <button type="button" class="btn btn-request btn-wide mb" id="reqItemBtn">${ICONS.clipboard}<span>Request ${mat ? 'more of this material' : 'this tool'}</span></button>
           <div class="action-row ${canDelete() ? '' : 'one'}">
             <a class="btn btn-primary ${t.key}" href="#/${t.path}/${encodeURIComponent(item.id)}/edit">Edit</a>
             ${canDelete() ? '<button type="button" class="btn btn-danger" id="delBtn">Delete</button>' : ''}
@@ -1053,6 +1112,14 @@
         app.querySelector('#updatedLine').innerHTML = updatedLine();
         toast(`${lengthLabel(cat)} saved: ${lenText(item.extra)}`);
       } catch (ex) { toast(ex.message); }
+    }));
+    const reqBtn = app.querySelector('#reqItemBtn');
+    if (reqBtn) reqBtn.addEventListener('click', () => openNewRequestModal({
+      itemId: item.id,
+      itemName: item.name,
+      categoryType: item.type,
+      unit: item.unit || 'each',
+      jobsite: item.checkedOut ? (item.checkoutLocation || item.location || '') : (item.location || '')
     }));
     const del = app.querySelector('#delBtn');
     if (del) del.addEventListener('click', async () => {
@@ -1181,6 +1248,19 @@
           </div>
           <p class="hint" id="photoStatus" aria-live="polite"></p>
         </div>
+        ${t.key === 'equipment' ? `<details class="svc-sched-box" ${editing && (item.nextServiceDate || item.nextServiceMeter != null) ? 'open' : ''}>
+          <summary>Service Schedule <span class="hint">(optional — for service due alerts)</span></summary>
+          <div class="svc-sched-grid">
+            <div class="field">
+              <label for="f-next-svc-date">Next service date</label>
+              <input id="f-next-svc-date" type="date" value="${esc((editing && item.nextServiceDate) || '')}">
+            </div>
+            <div class="field">
+              <label for="f-next-svc-meter">Next service at (${esc(v.meterUnit || 'hours')})</label>
+              <input id="f-next-svc-meter" type="number" inputmode="decimal" min="0" step="any" placeholder="e.g. 1250" value="${editing && item.nextServiceMeter != null ? esc(item.nextServiceMeter) : ''}">
+            </div>
+          </div>
+        </details>` : ''}
         <div class="field">
           <label for="f-desc">Description <span class="hint">Size, brand, notes...</span></label>
           <textarea id="f-desc" rows="4" maxlength="2000" autocapitalize="sentences">${esc(v.description)}</textarea>
@@ -1251,6 +1331,8 @@
       if (t.key === 'equipment') {
         body.meterUnit = form.querySelector('input[name=unit]:checked').value;
         const fm = form.querySelector('#f-meter'); if (fm && fm.value !== '') body.meterValue = fm.value;
+        const nsd = form.querySelector('#f-next-svc-date'); if (nsd) body.nextServiceDate = nsd.value.trim() || null;
+        const nsm = form.querySelector('#f-next-svc-meter'); if (nsm) body.nextServiceMeter = nsm.value.trim() === '' ? null : nsm.value.trim();
       }
       if (data.newPhoto) { body.photo = data.newPhoto.photo; body.thumb = data.newPhoto.thumb; }
       else if (data.removePhoto) body.removePhoto = true;
@@ -1643,7 +1725,14 @@
     }
     if (item.type !== 'equipment') { app.innerHTML = notFound(t); return; }
     let log = { readings: [], records: [], repairs: [] };
-    try { log = await api('GET', `equipment/${encodeURIComponent(id)}/log`); } catch (ex) { if (ex.status !== 0) throw ex; }
+    let issuesData = { open: [], resolved: [], health: item.issueHealth || 'ok' };
+    try {
+      const [lg, iss] = await Promise.all([
+        api('GET', `equipment/${encodeURIComponent(id)}/log`),
+        api('GET', `items/${encodeURIComponent(id)}/issues`)
+      ]);
+      log = lg; issuesData = iss;
+    } catch (ex) { if (ex.status !== 0) throw ex; }
     const unit = item.meterUnit === 'miles' ? 'miles' : 'hours';
     const open = log.repairs.filter(r => r.status === 'open' || r.status === 'in_progress');
     const closed = log.repairs.filter(r => !(r.status === 'open' || r.status === 'in_progress'));
@@ -1657,7 +1746,8 @@
           `<div class="detail-photo photo-empty equipment">${ICONS.equipment}<span>No photo</span></div>`}
         <div class="detail-info">
           <h2 class="detail-name">${esc(item.name)}</h2>
-          ${statusBadge(item.repairStatus, true)}
+          <div class="eq-badges-row">${issueBadgeHTML(item, true)}${serviceBadgeHTML(item, true)}${statusBadge(item.repairStatus, true)}</div>
+          ${item.serviceStatus ? `<div class="svc-banner ${item.serviceStatus.state}">${ICONS.alert}<span><b>${esc(item.serviceStatus.summary)}</b>${item.nextServiceDate ? ` · Due ${esc(item.nextServiceDate)}` : ''}${item.nextServiceMeter != null ? ` · At ${esc(fmtMeter(item.nextServiceMeter, item.meterUnit))}` : ''}</span></div>` : ''}
           <p class="updated">${item.updatedByName ? `Updated by <b>${esc(item.updatedByName)}</b>, ${esc(fmtWhen(item.updatedAt))}` : ''}</p>
           <section class="meter-box">
             <div class="field-label">${ICONS.gauge} ${unit === 'miles' ? 'Miles' : 'Hours'}</div>
@@ -1667,7 +1757,12 @@
             ${log.readings.length ? `<details class="history"><summary>History (${log.readings.length})</summary><ul>
               ${log.readings.map(r => `<li><b>${esc(fmtMeter(r.value, r.unit))}</b> — ${esc(r.byName)}, ${esc(fmtWhen(r.at))}${r.lower ? ' <span class="warn-tag">Lower than before</span>' : ''}</li>`).join('')}</ul></details>` : ''}
           </section>
-          <a class="btn btn-repair btn-wide" href="${base}/repair">${ICONS.wrench}<span>Request a repair</span></a>
+          <div class="eq-quick-actions">
+            <button type="button" class="btn btn-issue-report btn-wide" id="reportIssueBtn">${ICONS.flag}<span>Report Issue / Down</span></button>
+            <a class="btn btn-repair btn-wide" href="${base}/repair">${ICONS.wrench}<span>Request a repair</span></a>
+            <button type="button" class="btn btn-request btn-wide" id="reqEqBtn">${ICONS.clipboard}<span>Request equipment / parts</span></button>
+          </div>
+          ${issuesSectionHTML(issuesData)}
           ${open.length ? `<section class="repairs-open"><h3>Repair requests</h3>${open.map(r => repairCardHTML(r, { admin: isAdmin() })).join('')}</section>` : ''}
           <div class="field-label">Quantity</div>
           <div class="qty-row">
@@ -1700,6 +1795,18 @@
       catch (ex) { toast(ex.message); }
     }));
     if (shopParts.top) wireShopButtons(app, () => item, () => renderEquipmentDetail(t, id));
+    const rib = app.querySelector('#reportIssueBtn');
+    if (rib) rib.addEventListener('click', () => openReportIssueModal(item, () => renderEquipmentDetail(t, id)));
+    const reb = app.querySelector('#reqEqBtn');
+    if (reb) reb.addEventListener('click', () => openNewRequestModal({
+      itemId: item.id, itemName: item.name, categoryType: 'equipment', unit: 'each',
+      jobsite: item.checkedOut ? (item.checkoutLocation || item.location || '') : (item.location || '')
+    }));
+    app.querySelectorAll('[data-resolve-issue]').forEach(btn => btn.addEventListener('click', () => {
+      const iss = issuesData.open.find(x => String(x.id) === btn.dataset.resolveIssue);
+      if (iss) openResolveIssueModal(iss, () => renderEquipmentDetail(t, id));
+    }));
+    app.querySelectorAll('[data-issue-photo]').forEach(img => img.addEventListener('click', () => openChatLightbox(img.dataset.issuePhoto)));
     wireRepairButtons(app, () => renderEquipmentDetail(t, id));
     app.querySelectorAll('[data-del-rec]').forEach(b => b.addEventListener('click', async () => {
       if (!(await confirmBox('Delete this record entry? It stays in the history as deleted.', 'Delete'))) return;
@@ -2145,8 +2252,25 @@
   }
 
   async function renderNotifications() {
-    setHeader('Notifications', '#/');
+    setHeader('Alerts', '#/');
+    if (!isAdmin()) {
+      app.innerHTML = `
+        <div id="alertsArea"></div>
+        <section class="panel">
+          <h2>My Repair &amp; Change Requests</h2>
+          <p class="hint">Check the status of repair requests or record changes you submitted.</p>
+          <a class="btn btn-light btn-wide" href="#/requests">Open My Requests</a>
+        </section>`;
+      const loadAlertsOnly = async () => {
+        await renderAlertsArea(app.querySelector('#alertsArea'));
+        refreshUnread();
+      };
+      pageRefresh = loadAlertsOnly;
+      await loadAlertsOnly();
+      return;
+    }
     app.innerHTML = `
+      <div id="alertsArea"></div>
       <div id="needsOk"></div>
       <div id="pushCard"></div>
       <a class="btn btn-light btn-wide mb" href="#/requests">My requests</a>
@@ -2170,7 +2294,7 @@
     renderPushCard(app.querySelector('#pushCard')).catch(() => {});
     const okEl = app.querySelector('#needsOk');
     const reloadOk = async () => { await renderNeedsOk(okEl, reloadAll); };
-    const reloadAll = async () => { await Promise.all([reloadOk(), load(false)]); };
+    const reloadAll = async () => { await Promise.all([renderAlertsArea(app.querySelector('#alertsArea')), reloadOk(), load(false)]); };
     let list = [], kf = '';
     const KF = { approval: ['approval', 'request_result'], repair: ['repair', 'repair_status', 'record', 'record_edit'], meter: ['meter_low'], items: ['add', 'delete', 'restore', 'edit', 'qty'] };
     app.querySelectorAll('[data-kf]').forEach(b => b.addEventListener('click', () => {
@@ -2303,7 +2427,9 @@
   function shopPillHTML(item, big) {
     if (!item.checkedOut) return `<span class="shop-pill in ${big ? 'big' : ''}">At the Shop</span>`;
     const dayTxt = outDaysBadgeText(item.checkedOutAt);
-    return `<span class="shop-pill-row"><span class="shop-pill out ${big ? 'big' : ''}">Out on site</span>${dayTxt ? `<span class="shop-days-badge ${big ? 'big' : ''}">${esc(dayTxt)}</span>` : ''}</span>`;
+    const over = !!item.isOverdue;
+    const badgeTxt = dayTxt ? (over ? dayTxt + ' · Overdue' : dayTxt) : (over ? 'Overdue' : '');
+    return `<span class="shop-pill-row"><span class="shop-pill out ${big ? 'big' : ''}">Out on site</span>${badgeTxt ? `<span class="shop-days-badge ${over ? 'is-overdue' : ''} ${big ? 'big' : ''}">${esc(badgeTxt)}</span>` : ''}</span>`;
   }
   function shopInfoHTML(item) {
     if (item.checkedOut) {
@@ -2331,7 +2457,7 @@
           <span class="card-name">${esc(item.name) || '(no name)'}</span>
           ${shopPillHTML(item)}
           ${shopInfoHTML(item)}
-          ${eq ? `<span class="card-qty shop-meter">${ICONS.gauge}<b>${item.meterValue != null ? fmtMeter(item.meterValue, item.meterUnit) : 'No ' + (item.meterUnit || 'hours') + ' yet'}</b></span>${statusBadge(item.repairStatus)}` : ''}
+          ${eq ? `<span class="card-qty shop-meter">${ICONS.gauge}<b>${item.meterValue != null ? fmtMeter(item.meterValue, item.meterUnit) : 'No ' + (item.meterUnit || 'hours') + ' yet'}</b></span>${issueBadgeHTML(item)}${serviceBadgeHTML(item)}${statusBadge(item.repairStatus)}` : ''}
         </div>
       </a>
       <div class="shop-card-actions">${shopActionBtnHTML(item)}</div>
@@ -3016,6 +3142,544 @@
 
   // ---------- router ----------
   let renderSeq = 0, booted = false;
+
+  // ---------- v2.10.0: Badges, Jobsites View, Material & Tool Requests, Equipment Issues & Alerts ----------
+  function issueBadgeHTML(item, big) {
+    if (!item || item.type !== 'equipment') return '';
+    if (item.issueHealth === 'down') {
+      return `<span class="issue-badge down ${big ? 'big' : ''}">${ICONS.alert}<span>Out of Service</span></span>`;
+    }
+    if (item.issueHealth === 'attention') {
+      return `<span class="issue-badge attention ${big ? 'big' : ''}">${ICONS.flag}<span>Needs Attention</span></span>`;
+    }
+    return '';
+  }
+
+  function serviceBadgeHTML(item, big) {
+    if (!item || item.type !== 'equipment' || !item.serviceStatus) return '';
+    const st = item.serviceStatus;
+    const lbl = st.state === 'overdue' ? 'Service Overdue' : 'Service Due Soon';
+    return `<span class="svc-badge ${st.state} ${big ? 'big' : ''}">${ICONS.wrench}<span>${lbl}</span></span>`;
+  }
+
+  function issuesSectionHTML(data) {
+    const open = (data && data.open) || [];
+    const resolved = (data && data.resolved) || [];
+    if (!open.length && !resolved.length) return '';
+    const renderCard = (iss, isOpen) => `
+      <div class="issue-card ${iss.severity} ${isOpen ? 'open' : 'resolved'}">
+        <div class="issue-card-top">
+          <span class="issue-sev-pill ${iss.severity}">${iss.severity === 'down' ? 'Out of Service' : 'Needs Attention'}</span>
+          <span class="issue-meta">${esc(iss.reportedByName)} · ${esc(fmtWhen(iss.createdAt))}</span>
+        </div>
+        <p class="issue-desc">${esc(iss.description)}</p>
+        ${iss.photoUrl ? `<img class="issue-thumb" src="${esc(iss.photoUrl)}" data-issue-photo="${esc(iss.photoUrl)}" alt="Issue photo">` : ''}
+        ${isOpen
+          ? `<div class="issue-card-actions"><button type="button" class="btn btn-light issue-resolve-btn" data-resolve-issue="${iss.id}">${ICONS.check}<span>Mark Resolved</span></button></div>`
+          : `<div class="issue-resolved-meta">Resolved by <b>${esc(iss.resolvedByName || 'Someone')}</b> · ${esc(fmtWhen(iss.resolvedAt))}${iss.resolutionNote ? ` — “${esc(iss.resolutionNote)}”` : ''}</div>`}
+      </div>`;
+    return `
+      <section class="issues-section">
+        ${open.length ? `<h3>Open Equipment Issues (${open.length})</h3><div class="issues-list">${open.map(i => renderCard(i, true)).join('')}</div>` : ''}
+        ${resolved.length ? `<details class="history issues-resolved-hist"><summary>Resolved Issues (${resolved.length})</summary><div class="issues-list">${resolved.map(i => renderCard(i, false)).join('')}</div></details>` : ''}
+      </section>`;
+  }
+
+  async function openReportIssueModal(item, onDone) {
+    let photoDataUrl = '';
+    const res = await openShopModal({
+      title: 'Report Equipment Issue',
+      okLabel: 'Flag Equipment',
+      okClass: 'btn-danger',
+      body: `
+        <p class="shop-modal-text">Flagging <b>${esc(item.name)}</b></p>
+        <div class="field">
+          <span class="label">Status</span>
+          <div class="seg issue-sev-seg" role="radiogroup">
+            <label><input type="radio" name="issueSev" value="attention" checked><span class="sev-opt-att">Needs Attention</span></label>
+            <label><input type="radio" name="issueSev" value="down"><span class="sev-opt-down">Out of Service</span></label>
+          </div>
+        </div>
+        <div class="field">
+          <label for="issueDesc">What's wrong?</label>
+          <textarea id="issueDesc" rows="3" maxlength="1000" placeholder="e.g. Hydraulic hose leak, flat front tire, won't start…"></textarea>
+        </div>
+        <div class="field">
+          <span class="label">Photo <span class="hint">(optional)</span></span>
+          <input id="issuePhotoIn" type="file" accept="image/*" capture="environment" class="sr-only">
+          <div class="issue-photo-pick-row">
+            <label for="issuePhotoIn" class="btn btn-light issue-photo-btn">${ICONS.camera}<span>Add Photo</span></label>
+            <button type="button" class="btn btn-light issue-photo-clear" id="issuePhotoClear" hidden>Remove</button>
+          </div>
+          <div id="issuePhotoPrev" class="issue-photo-prev" hidden></div>
+        </div>`,
+      wire(m) {
+        const inp = m.querySelector('#issuePhotoIn');
+        const prev = m.querySelector('#issuePhotoPrev');
+        const clr = m.querySelector('#issuePhotoClear');
+        inp.addEventListener('change', async () => {
+          const f = inp.files && inp.files[0];
+          if (!f) return;
+          try {
+            const p = await processPhoto(f);
+            photoDataUrl = p.photo;
+            prev.innerHTML = `<img src="${esc(p.thumb)}" alt="Preview">`;
+            prev.hidden = false;
+            clr.hidden = false;
+          } catch (ex) { toast(ex.message || 'Could not read photo'); }
+        });
+        clr.addEventListener('click', () => {
+          photoDataUrl = ''; inp.value = ''; prev.innerHTML = ''; prev.hidden = true; clr.hidden = true;
+        });
+      },
+      read(m, err) {
+        const sev = m.querySelector('input[name="issueSev"]:checked').value;
+        const desc = m.querySelector('#issueDesc').value.trim();
+        if (!desc) { err.textContent = 'Please describe the issue.'; err.hidden = false; m.querySelector('#issueDesc').focus(); return false; }
+        return { severity: sev, description: desc, photoDataUrl };
+      }
+    });
+    if (!res) return;
+    try {
+      const r = await api('POST', `items/${encodeURIComponent(item.id)}/issues`, res);
+      if (r.item) itemCache.set(r.item.id, r.item);
+      refreshUnread();
+      toast(res.severity === 'down' ? 'Flagged Out of Service' : 'Flagged Needs Attention');
+      if (onDone) await onDone();
+    } catch (ex) { alert(ex.message); }
+  }
+
+  async function openResolveIssueModal(issue, onDone) {
+    const res = await openShopModal({
+      title: 'Resolve Issue',
+      okLabel: 'Mark Resolved',
+      okClass: 'shop-in',
+      body: `
+        <p class="shop-modal-text">Resolve: <b>${esc(issue.description)}</b></p>
+        <div class="field">
+          <label for="resNote">Resolution note <span class="hint">(optional)</span></label>
+          <input id="resNote" type="text" maxlength="500" placeholder="e.g. Replaced hydraulic hose, tested OK">
+        </div>`,
+      read(m) { return { resolutionNote: m.querySelector('#resNote').value.trim() }; }
+    });
+    if (!res) return;
+    try {
+      const r = await api('POST', `issues/${encodeURIComponent(issue.id)}/resolve`, res);
+      if (r.item) itemCache.set(r.item.id, r.item);
+      refreshUnread();
+      toast('Issue marked resolved');
+      if (onDone) await onDone();
+    } catch (ex) { alert(ex.message); }
+  }
+
+  // ---------- Feature 1: Jobsites View ----------
+  async function renderJobsites() {
+    setHeader('Jobsites', '#/');
+    app.innerHTML = `
+      <section class="home-search">
+        ${searchBoxHTML('siteSearch', 'Filter jobsites…', '')}
+      </section>
+      <p class="result-count" id="sitesSummary">Loading jobsites…</p>
+      <ul class="site-cards" id="siteList"></ul>`;
+
+    let sites = [];
+    let totalItems = 0;
+    const listEl = app.querySelector('#siteList');
+    const sumEl = app.querySelector('#sitesSummary');
+
+    function paint(q) {
+      const ql = String(q || '').trim().toLowerCase();
+      const shown = ql ? sites.filter(s => s.name.toLowerCase().includes(ql)) : sites;
+      sumEl.textContent = shown.length
+        ? `${shown.length} active ${shown.length === 1 ? 'site' : 'sites'} · ${totalItems} items tracked`
+        : (sites.length ? 'No jobsites match your search.' : 'No jobsites yet. Add locations to items or check out tools to a site.');
+      if (!shown.length) {
+        listEl.innerHTML = `<li class="empty"><p class="muted">${sites.length ? 'Try another search word.' : 'Items with a Location or Checked-Out site will appear here automatically.'}</p></li>`;
+        return;
+      }
+      listEl.innerHTML = shown.map(s => {
+        const pills = [];
+        if (s.equipmentCount) pills.push(`<span class="site-pill eq">${s.equipmentCount} Equipment</span>`);
+        if (s.shopToolCount) pills.push(`<span class="site-pill st">${s.shopToolCount} Shop ${s.shopToolCount === 1 ? 'Tool' : 'Tools'}</span>`);
+        if (s.toolCount) pills.push(`<span class="site-pill tl">${s.toolCount} ${s.toolCount === 1 ? 'Tool' : 'Tools'}</span>`);
+        if (s.materialCount) pills.push(`<span class="site-pill mt">${s.materialCount} ${s.materialCount === 1 ? 'Material' : 'Materials'}</span>`);
+        const warns = [];
+        if (s.downCount) warns.push(`<span class="site-warn down">${s.downCount} Out of Service</span>`);
+        if (s.attentionCount) warns.push(`<span class="site-warn att">${s.attentionCount} Needs Attention</span>`);
+        if (s.overdueCount) warns.push(`<span class="site-warn over">${s.overdueCount} Overdue</span>`);
+        if (s.serviceDueCount) warns.push(`<span class="site-warn svc">${s.serviceDueCount} Service Due</span>`);
+        return `<li><a class="site-card ${s.isShop ? 'is-shop' : ''} ${s.downCount || s.overdueCount ? 'has-alert' : ''}" href="#/jobsites/${encodeURIComponent(s.key)}">
+          <div class="site-card-head">
+            <span class="site-card-name">${ICONS.pin}<span>${esc(s.name)}</span>${s.isShop ? '<span class="site-shop-tag">Shop</span>' : ''}</span>
+            <span class="site-card-total">${s.totalCount} ›</span>
+          </div>
+          <div class="site-pills">${pills.join('')}</div>
+          ${warns.length ? `<div class="site-warns">${warns.join('')}</div>` : ''}
+        </a></li>`;
+      }).join('');
+    }
+
+    async function load() {
+      const r = await api('GET', 'jobsites');
+      sites = r.sites || [];
+      totalItems = r.totalItems || 0;
+      paint(app.querySelector('#siteSearch').value);
+    }
+
+    wireSearch(app, 'siteSearch', paint);
+    pageRefresh = load;
+    await load();
+  }
+
+  async function renderJobsiteDetail(siteKey) {
+    setHeader('Jobsite', '#/jobsites');
+    app.innerHTML = '<p class="muted center mt">Loading site inventory…</p>';
+    let data;
+    try {
+      data = await api('GET', 'jobsites/' + encodeURIComponent(siteKey));
+    } catch (ex) {
+      if (ex.status === 404) {
+        app.innerHTML = '<div class="empty"><p>No items are currently at this jobsite.</p><a class="btn btn-light" href="#/jobsites">Back to Jobsites</a></div>';
+        return;
+      }
+      throw ex;
+    }
+    const { site, equipment, shopTools, tools, materials } = data;
+    const allItems = [...equipment, ...shopTools, ...tools, ...materials];
+    allItems.forEach(i => itemCache.set(i.id, i));
+    setHeader(site.name, '#/jobsites');
+
+    function siteItemCardHTML(item) {
+      const t = TYPES[item.type] || TYPES.material;
+      const thumb = item.thumbUrl
+        ? `<img class="thumb" src="${esc(item.thumbUrl)}" alt="" loading="lazy">`
+        : item.type === 'material'
+          ? `<div class="thumb thumb-empty material cat-thumb" aria-hidden="true">${esc(item.categoryIcon || '📦')}</div>`
+          : `<div class="thumb thumb-empty ${t.key}" aria-hidden="true">${ICONS[t.key]}</div>`;
+      const showCheckin = item.isShopTool && item.checkedOut;
+      return `<li class="site-item-card ${item.isOverdue ? 'is-overdue' : ''} ${item.issueHealth === 'down' ? 'is-down' : ''}">
+        <a class="site-item-main" href="#/${t.path}/${encodeURIComponent(item.id)}">
+          ${thumb}
+          <div class="card-body">
+            <span class="card-name">${esc(item.name)}</span>
+            ${item.type === 'equipment' ? `${issueBadgeHTML(item)}${serviceBadgeHTML(item)}${statusBadge(item.repairStatus)}` : ''}
+            ${item.isShopTool ? shopPillHTML(item) : ''}
+            ${item.checkedOut && item.checkedOutByName ? `<span class="shop-meta">${ICONS.person}${esc(item.checkedOutByName)} · ${esc(outSinceText(item.checkedOutAt))}</span>` : ''}
+            ${item.type === 'material' ? `<span class="card-qty">Qty: <b>${esc(qtyText(item))}</b></span>` : (item.type === 'tool' && !item.isShopTool ? `<span class="card-qty">Qty: <b>${esc(fmtQty(item.quantity))}</b></span>` : '')}
+            ${item.type === 'equipment' && item.meterValue != null ? `<span class="card-qty">${ICONS.gauge}<b>${esc(fmtMeter(item.meterValue, item.meterUnit))}</b></span>` : ''}
+          </div>
+        </a>
+        ${showCheckin ? `<div class="site-item-actions"><button type="button" class="btn shop-btn shop-in" data-checkin="${esc(item.id)}">Check Back In</button></div>` : ''}
+      </li>`;
+    }
+
+    const sec = (title, arr) => arr.length ? `
+      <section class="site-group">
+        <h3 class="site-group-title">${title} <span class="site-group-n">${arr.length}</span></h3>
+        <ul class="site-items-list">${arr.map(siteItemCardHTML).join('')}</ul>
+      </section>` : '';
+
+    app.innerHTML = `
+      <div class="site-hero">
+        <div class="site-hero-top">
+          <h2>${ICONS.pin} ${esc(site.name)}</h2>
+          ${site.isShop ? '<span class="site-shop-tag">Shop</span>' : ''}
+        </div>
+        <p class="muted">${site.totalCount} ${site.totalCount === 1 ? 'item' : 'items'} currently here</p>
+      </div>
+      ${sec('Equipment &amp; Shop Equipment', equipment)}
+      ${sec('Shop Tools', shopTools)}
+      ${sec('Other Tools', tools)}
+      ${sec('Materials', materials)}`;
+
+    wireShopButtons(app, id => allItems.find(x => x.id === id), () => renderJobsiteDetail(siteKey));
+    pageRefresh = () => renderJobsiteDetail(siteKey);
+  }
+
+  // ---------- Feature 2: Material & Tool Requests ----------
+  async function openNewRequestModal(prefill) {
+    prefill = prefill || {};
+    const locs = await knownLocations();
+    const res = await openShopModal({
+      title: 'New Material / Tool Request',
+      okLabel: 'Submit Request',
+      okClass: 'shop-out',
+      body: `
+        <div class="field">
+          <label for="mrName">Item needed</label>
+          <input id="mrName" type="text" maxlength="140" placeholder="e.g. 2x4x8 Studs, 14&quot; Diamond Blade…" value="${esc(prefill.itemName || '')}">
+        </div>
+        <div class="mr-form-row">
+          <div class="field">
+            <label for="mrQty">Quantity</label>
+            <input id="mrQty" type="number" inputmode="decimal" min="0.01" step="any" value="${esc(prefill.quantity || 1)}">
+          </div>
+          <div class="field">
+            <label for="mrUnit">Unit</label>
+            <input id="mrUnit" type="text" maxlength="30" placeholder="each, boxes, ft…" value="${esc(prefill.unit || 'each')}">
+          </div>
+        </div>
+        <div class="field">
+          <label for="mrType">Category</label>
+          <select id="mrType">
+            <option value="material" ${(prefill.categoryType || 'material') === 'material' ? 'selected' : ''}>Material</option>
+            <option value="tool" ${prefill.categoryType === 'tool' ? 'selected' : ''}>Tool</option>
+            <option value="equipment" ${prefill.categoryType === 'equipment' ? 'selected' : ''}>Equipment</option>
+            <option value="other" ${prefill.categoryType === 'other' ? 'selected' : ''}>Other</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="mrSite">Jobsite / Where needed</label>
+          <input id="mrSite" type="text" maxlength="120" placeholder="e.g. Oak St Bridge" value="${esc(prefill.jobsite || '')}">
+          ${locs.length ? `<div class="shop-loc-chips">${locs.slice(0, 6).map(l => `<button type="button" class="shop-loc-chip" data-pick-loc="${esc(l)}">${esc(l)}</button>`).join('')}</div>` : ''}
+        </div>
+        <div class="field">
+          <span class="label">Urgency</span>
+          <div class="seg" role="radiogroup">
+            <label><input type="radio" name="mrUrg" value="normal" checked><span>Normal</span></label>
+            <label><input type="radio" name="mrUrg" value="urgent"><span class="mr-urg-opt">Urgent</span></label>
+          </div>
+        </div>
+        <div class="field">
+          <label for="mrNotes">Notes <span class="hint">(optional)</span></label>
+          <input id="mrNotes" type="text" maxlength="500" placeholder="Brand, spec, needed by tomorrow AM…">
+        </div>`,
+      wire(m) {
+        const siteIn = m.querySelector('#mrSite');
+        m.querySelectorAll('[data-pick-loc]').forEach(ch => ch.addEventListener('click', () => { siteIn.value = ch.dataset.pickLoc; }));
+      },
+      read(m, err) {
+        const itemName = m.querySelector('#mrName').value.trim();
+        if (!itemName) { err.textContent = 'Please enter the item needed.'; err.hidden = false; m.querySelector('#mrName').focus(); return false; }
+        const quantity = parseFloat(m.querySelector('#mrQty').value);
+        if (!isFinite(quantity) || quantity <= 0) { err.textContent = 'Quantity must be greater than 0.'; err.hidden = false; m.querySelector('#mrQty').focus(); return false; }
+        return {
+          itemId: prefill.itemId || null,
+          itemName,
+          quantity,
+          unit: m.querySelector('#mrUnit').value.trim() || 'each',
+          categoryType: m.querySelector('#mrType').value,
+          jobsite: m.querySelector('#mrSite').value.trim(),
+          urgency: m.querySelector('input[name="mrUrg"]:checked').value,
+          notes: m.querySelector('#mrNotes').value.trim()
+        };
+      }
+    });
+    if (!res) return null;
+    try {
+      const r = await api('POST', 'material-requests', res);
+      S.requestCounts = r.counts;
+      refreshUnread();
+      toast('Request submitted');
+      return r.request;
+    } catch (ex) { alert(ex.message); return null; }
+  }
+
+  async function renderMaterialRequests() {
+    setHeader('Requests', '#/');
+    let activeTab = 'open';
+    let requests = [];
+    let counts = { open: 0, requested: 0, ordered: 0, delivered: 0, canceled: 0, urgentOpen: 0 };
+
+    app.innerHTML = `
+      <div class="mr-top-bar">
+        <button type="button" class="btn btn-primary material btn-wide" id="newMrBtn">${ICONS.plus}<span>New Request</span></button>
+      </div>
+      <div class="mr-tabs" id="mrTabs"></div>
+      <ul class="mr-list" id="mrList"></ul>`;
+
+    const tabsEl = app.querySelector('#mrTabs');
+    const listEl = app.querySelector('#mrList');
+
+    const statusLabel = { requested: 'Requested', ordered: 'Ordered', delivered: 'Delivered', canceled: 'Canceled' };
+
+    function paint() {
+      const tabs = [
+        { k: 'open', l: 'Open', n: counts.open },
+        { k: 'requested', l: 'Requested', n: counts.requested },
+        { k: 'ordered', l: 'Ordered', n: counts.ordered },
+        { k: 'delivered', l: 'Delivered', n: counts.delivered },
+        { k: 'all', l: 'All', n: counts.requested + counts.ordered + counts.delivered + counts.canceled }
+      ];
+      tabsEl.innerHTML = tabs.map(tb =>
+        `<button type="button" class="shop-filter ${activeTab === tb.k ? 'on' : ''}" data-mr-tab="${tb.k}">${tb.l} <span class="shop-filter-n">${tb.n}</span></button>`
+      ).join('');
+      tabsEl.querySelectorAll('[data-mr-tab]').forEach(b => b.addEventListener('click', () => { activeTab = b.dataset.mrTab; paint(); }));
+
+      const shown = requests.filter(r => {
+        if (activeTab === 'all') return true;
+        if (activeTab === 'open') return r.status === 'requested' || r.status === 'ordered';
+        return r.status === activeTab;
+      });
+      if (!shown.length) {
+        listEl.innerHTML = `<li class="empty"><p class="muted">No ${activeTab === 'all' ? '' : activeTab + ' '}requests right now.</p></li>`;
+        return;
+      }
+      listEl.innerHTML = shown.map(r => {
+        const qtyStr = `${fmtQty(r.quantity)}${r.unit && r.unit !== 'each' ? ' ' + r.unit : ''}`;
+        let actions = '';
+        if (r.status === 'requested') {
+          actions = `
+            <button type="button" class="btn mr-act-btn ordered" data-mr-set="${r.id}:ordered">Mark Ordered</button>
+            <button type="button" class="btn mr-act-btn delivered" data-mr-set="${r.id}:delivered">Mark Delivered</button>
+            <button type="button" class="btn btn-light mr-act-btn cancel" data-mr-set="${r.id}:canceled">Cancel</button>`;
+        } else if (r.status === 'ordered') {
+          actions = `
+            <button type="button" class="btn mr-act-btn delivered" data-mr-set="${r.id}:delivered">Mark Delivered</button>
+            <button type="button" class="btn btn-light mr-act-btn" data-mr-set="${r.id}:requested">Back to Requested</button>
+            <button type="button" class="btn btn-light mr-act-btn cancel" data-mr-set="${r.id}:canceled">Cancel</button>`;
+        } else {
+          actions = `<button type="button" class="btn btn-light mr-act-btn" data-mr-set="${r.id}:requested">Reopen</button>`;
+        }
+        return `<li class="mr-card status-${r.status} ${r.urgency === 'urgent' && (r.status === 'requested' || r.status === 'ordered') ? 'is-urgent' : ''}">
+          <div class="mr-card-head">
+            <span class="mr-item-name">${esc(r.itemName)}</span>
+            <span class="mr-badges">
+              ${r.urgency === 'urgent' ? '<span class="mr-urg-pill">URGENT</span>' : ''}
+              <span class="mr-status-pill ${r.status}">${statusLabel[r.status] || r.status}</span>
+            </span>
+          </div>
+          <div class="mr-meta-row">
+            <span class="mr-qty">Qty: <b>${esc(qtyStr)}</b></span>
+            ${r.jobsite ? `<span class="mr-site">${ICONS.pin}${esc(r.jobsite)}</span>` : ''}
+          </div>
+          ${r.notes ? `<p class="mr-notes">“${esc(r.notes)}”</p>` : ''}
+          <div class="mr-by">Requested by <b>${esc(r.requestedByName)}</b> · ${esc(fmtWhen(r.createdAt))}${r.updatedByName && r.updatedAt !== r.createdAt ? ` · Updated by <b>${esc(r.updatedByName)}</b>` : ''}</div>
+          <div class="mr-actions">${actions}</div>
+        </li>`;
+      }).join('');
+    }
+
+    async function load() {
+      const r = await api('GET', 'material-requests?status=all');
+      requests = r.requests || [];
+      counts = r.counts || counts;
+      S.requestCounts = counts;
+      paint();
+    }
+
+    app.querySelector('#newMrBtn').addEventListener('click', async () => {
+      const created = await openNewRequestModal({});
+      if (created) await load();
+    });
+
+    listEl.addEventListener('click', async e => {
+      const btn = e.target.closest('[data-mr-set]');
+      if (!btn) return;
+      const [id, status] = btn.dataset.mrSet.split(':');
+      withBusy(btn, async () => {
+        try {
+          await api('PATCH', `material-requests/${encodeURIComponent(id)}/status`, { status });
+          toast('Marked ' + (statusLabel[status] || status));
+          refreshUnread();
+          await load();
+        } catch (ex) { toast(ex.message); }
+      });
+    });
+
+    pageRefresh = load;
+    await load();
+  }
+
+  // ---------- Feature 4: Unified Active Alerts Area (in Bell / Notifications) ----------
+  async function renderAlertsArea(el) {
+    if (!el) return;
+    let data;
+    try { data = await api('GET', 'alerts'); } catch (e) { return; }
+    S.alertCount = data.totalCount || 0;
+    setBadge(S.unread, S.alertCount);
+
+    if (!data.totalCount) {
+      el.innerHTML = `<section class="panel alerts-panel all-clear">
+        <h2>${ICONS.check} Active Alerts</h2>
+        <p class="muted">All clear — no overdue check-outs, open equipment issues, service alerts, or pending requests.</p>
+      </section>`;
+      return;
+    }
+
+    const blocks = [];
+
+    if (data.equipmentIssues.length) {
+      blocks.push(`<div class="alert-group">
+        <h3 class="alert-group-title down">${ICONS.alert} Equipment Issues (${data.equipmentIssues.length})</h3>
+        <div class="alert-items">${data.equipmentIssues.map(i => `
+          <a class="alert-row ${i.severity}" href="${esc(i.href)}">
+            <div class="alert-row-main">
+              <div class="alert-row-top">
+                <span class="alert-item-name">${esc(i.itemName)}</span>
+                <span class="issue-sev-pill ${i.severity}">${i.severity === 'down' ? 'Out of Service' : 'Needs Attention'}</span>
+              </div>
+              <div class="alert-row-sub">${esc(i.description)}</div>
+              <div class="alert-row-meta">Reported by ${esc(i.reportedByName)} · ${esc(fmtWhen(i.createdAt))}</div>
+            </div>
+            <span class="alert-go">›</span>
+          </a>`).join('')}</div>
+      </div>`);
+    }
+
+    if (data.overdueCheckouts.length) {
+      blocks.push(`<div class="alert-group">
+        <h3 class="alert-group-title overdue">${ICONS.pin} Overdue Check-Outs (${data.overdueCheckouts.length})</h3>
+        <div class="alert-items">${data.overdueCheckouts.map(o => `
+          <a class="alert-row overdue" href="${esc(o.href)}">
+            <div class="alert-row-main">
+              <div class="alert-row-top">
+                <span class="alert-item-name">${esc(o.itemName)}</span>
+                <span class="shop-days-badge is-overdue">Out ${o.daysOut} ${o.daysOut === 1 ? 'day' : 'days'}</span>
+              </div>
+              <div class="alert-row-sub">At <b>${esc(o.location || 'Site')}</b> · Checked out by ${esc(o.checkedOutByName || 'Someone')}</div>
+              <div class="alert-row-meta">Over ${o.threshold}-day limit</div>
+            </div>
+            <span class="alert-go">›</span>
+          </a>`).join('')}</div>
+      </div>`);
+    }
+
+    if (data.serviceAlerts.length) {
+      blocks.push(`<div class="alert-group">
+        <h3 class="alert-group-title svc">${ICONS.wrench} Equipment Service (${data.serviceAlerts.length})</h3>
+        <div class="alert-items">${data.serviceAlerts.map(s => `
+          <a class="alert-row svc-${s.state}" href="${esc(s.href)}">
+            <div class="alert-row-main">
+              <div class="alert-row-top">
+                <span class="alert-item-name">${esc(s.itemName)}</span>
+                <span class="svc-badge ${s.state}">${s.state === 'overdue' ? 'Service Overdue' : 'Due Soon'}</span>
+              </div>
+              <div class="alert-row-sub">${esc(s.summary)}${s.location ? ` · ${esc(s.location)}` : ''}</div>
+            </div>
+            <span class="alert-go">›</span>
+          </a>`).join('')}</div>
+      </div>`);
+    }
+
+    if (data.pendingRequests.length) {
+      blocks.push(`<div class="alert-group">
+        <h3 class="alert-group-title req">${ICONS.clipboard} Pending Requests (${data.pendingRequests.length})</h3>
+        <div class="alert-items">${data.pendingRequests.map(r => {
+          const qtyStr = `${fmtQty(r.quantity)}${r.unit && r.unit !== 'each' ? ' ' + r.unit : ''}`;
+          return `<a class="alert-row ${r.urgency === 'urgent' ? 'urgent' : 'req'}" href="${esc(r.href)}">
+            <div class="alert-row-main">
+              <div class="alert-row-top">
+                <span class="alert-item-name">${esc(r.itemName)} (${esc(qtyStr)})</span>
+                ${r.urgency === 'urgent' ? '<span class="mr-urg-pill">URGENT</span>' : '<span class="mr-status-pill requested">Requested</span>'}
+              </div>
+              <div class="alert-row-sub">${r.jobsite ? `For <b>${esc(r.jobsite)}</b> · ` : ''}By ${esc(r.requestedByName)}</div>
+            </div>
+            <span class="alert-go">›</span>
+          </a>`;
+        }).join('')}</div>
+      </div>`);
+    }
+
+    el.innerHTML = `<section class="panel alerts-panel">
+      <div class="alerts-head">
+        <h2>${ICONS.bell} Active Alerts</h2>
+        <span class="alerts-total-pill">${data.totalCount} active</span>
+      </div>
+      ${blocks.join('')}
+    </section>`;
+  }
+
   async function route() {
     const seq = ++renderSeq;
     stopChatTimers();
@@ -3036,12 +3700,14 @@
       if (S.setupNeeded) return renderSetup();
       if (!S.user) return renderLogin();
       if (S.user.mustChangePassword) return renderPasswordForm(true);
-      const adminPages = ['people', 'backup', 'notifications', 'categories'];
+      const adminPages = ['people', 'backup', 'categories'];
       if (adminPages.includes(parts[0]) && !isAdmin()) return go('#/');
       if (!parts.length) await renderHome();
       else if (parts[0] === 'account') parts[1] === 'password' ? renderPasswordForm(false) : renderAccount();
       else if (parts[0] === 'backup') renderBackup();
       else if (parts[0] === 'chat') parts[1] ? await renderChatThread(parts[1]) : await renderChatInbox();
+      else if (parts[0] === 'jobsites') parts[1] ? await renderJobsiteDetail(parts[1]) : await renderJobsites();
+      else if (parts[0] === 'material-requests') await renderMaterialRequests();
       else if (parts[0] === 'notifications') await renderNotifications();
       else if (parts[0] === 'requests') await renderMyRequests();
       else if (parts[0] === 'categories') parts[1] ? await renderCategoryForm(parts[1] === 'new' ? null : parts[1]) : await renderCategories();

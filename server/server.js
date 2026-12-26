@@ -99,7 +99,7 @@ function generateUsername(firstName, lastName) {
   return `${base}${Date.now()}`;
 }
 const getSetting = k => (db.prepare('SELECT value FROM settings WHERE key = ?').get(k) || {}).value;
-const settingsObj = () => ({});
+const settingsObj = () => (typeof ops !== 'undefined' && ops ? ops.getAlertSettings() : {});
 
 // ---------- photos ----------
 const PHOTO_NAME = /^[a-f0-9]{32}(_t)?\.(jpg|png|webp)$/;
@@ -255,6 +255,8 @@ app.get('/api/state', (req, res) => {
     setupNeeded: userCount() === 0, setupCodeRequired: !!SETUP_CODE, setupLocalOnly: SETUP_LOCAL_ONLY && !isLocalRequest(req), user: publicUser(req.user), settings: settingsObj(),
     unread: req.user && !req.user.mustChangePassword ? unreadCount(req.user.id) : 0,
     chatUnread: req.user && !req.user.mustChangePassword ? chat.chatUnreadCount(req.user.id) : 0,
+    alertCount: req.user && !req.user.mustChangePassword ? ops.alertCount() : 0,
+    requestCounts: req.user && !req.user.mustChangePassword ? ops.requestCounts() : null,
     inbox: req.user && req.user.role === 'admin' && !req.user.mustChangePassword ? inboxCounts() : null,
     ...(req.user ? { categories: cats.catsForUser(req.user.id), fieldDefs: cats.FIELD_DEFS, units: cats.UNITS, icons: cats.ICONS } : {})
   });
@@ -328,15 +330,26 @@ function itemOut(r) {
     createdAt: r.created_at, createdByName: r.created_by_name || '', updatedAt: r.updated_at, updatedByName: r.updated_by_name || '',
     ...cats.materialOut(r),
     ...(['tool', 'equipment'].includes(r.type) ? shopOut(r) : {}),
-    ...(r.type === 'equipment' ? {
-      meterUnit: r.meter_unit || 'hours', meterValue: r.meter_value, meterUpdatedAt: r.meter_updated_at, meterUpdatedByName: r.meter_updated_by_name || '',
-      repairStatus: repairStatusOf(r.id)
-    } : {})
+    ...(r.type === 'equipment' ? (() => {
+      const ih = ops.issueHealthOf(r.id);
+      return {
+        meterUnit: r.meter_unit || 'hours', meterValue: r.meter_value, meterUpdatedAt: r.meter_updated_at, meterUpdatedByName: r.meter_updated_by_name || '',
+        repairStatus: repairStatusOf(r.id),
+        issueHealth: ih.health,
+        openIssues: ih,
+        serviceIntervalDays: r.service_interval_days ?? null,
+        serviceIntervalMeter: r.service_interval_meter ?? null,
+        nextServiceDate: r.next_service_date || null,
+        nextServiceMeter: r.next_service_meter ?? null,
+        serviceStatus: ops.serviceStatusOf(r)
+      };
+    })() : {})
   };
 }
 const TYPES = ['material', 'tool', 'equipment'];
 // v2.8 Shop Tools
 function shopOut(r) {
+  const ov = ops.checkoutOverdueInfo(r);
   return {
     isShopTool: !!r.is_shop_tool,
     homeLocation: r.home_location || '',
@@ -345,7 +358,10 @@ function shopOut(r) {
     checkedOutByName: r.checked_out_by_name || '',
     checkedOutAt: r.checked_out_at || null,
     checkoutLocation: r.checkout_location || '',
-    checkoutNote: r.checkout_note || ''
+    checkoutNote: r.checkout_note || '',
+    daysOut: ov.daysOut,
+    isOverdue: ov.isOverdue,
+    overdueThreshold: ov.overdueThreshold
   };
 }
 const asBool = v => v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
@@ -488,12 +504,14 @@ app.post('/api/items', auth, (req, res) => {
   const t = now();
   const mx = cats.readMaterial(req.body, v.type, null);
   const meter = v.type === 'equipment' && req.body.meterValue !== undefined && req.body.meterValue !== null && req.body.meterValue !== '' ? meterNum(req.body.meterValue) : null;
+  const svcFields = v.type === 'equipment' ? ops.readServiceFields(req.body) : {};
   try {
     db.transaction(() => {
       db.prepare(`INSERT INTO items (id, type, name, quantity, location, description, photo, thumb, created_at, created_by_name, updated_at, updated_by, updated_by_name, meter_unit)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, v.type, v.name, v.quantity, v.location, v.description, files.photo, files.thumb, t, req.user.name, t, req.user.id, req.user.name, v.meterUnit);
       cats.applyMaterial(id, mx);
       if (meter !== null) addReading(id, meter, v.meterUnit, req.user, null);
+      if (v.type === 'equipment') ops.applyServiceFields(id, svcFields);
       if (['tool', 'equipment'].includes(v.type) && asBool(req.body.isShopTool)) {
         const home = str(req.body.homeLocation, { max: 120, label: 'Shop location' }) || v.location || 'Shop';
         db.prepare("UPDATE items SET is_shop_tool = 1, home_location = ?, location = CASE WHEN location = '' THEN ? ELSE location END WHERE id = ?").run(home, home, id);
@@ -523,10 +541,12 @@ app.put('/api/items/:id', auth, (req, res) => {
   if (photo !== old.photo) changes.push(photo ? (old.photo ? 'new photo' : 'added photo') : 'removed photo');
   if (old.type === 'equipment' && v.meterUnit !== (old.meter_unit || 'hours')) changes.push(`counts ${v.meterUnit}`);
   const mx = cats.readMaterial(req.body, old.type, old);
+  const svcFields = old.type === 'equipment' ? ops.readServiceFields(req.body) : {};
   changes.push(...cats.materialChanges(old, mx));
   db.prepare(`UPDATE items SET name=?, quantity=?, location=?, description=?, photo=?, thumb=?, updated_at=?, updated_by=?, updated_by_name=?, meter_unit=COALESCE(?, meter_unit) WHERE id=?`)
     .run(v.name, v.quantity, v.location, v.description, photo, thumb, now(), req.user.id, req.user.name, v.meterUnit, old.id);
   cats.applyMaterial(old.id, mx);
+  if (old.type === 'equipment') ops.applyServiceFields(old.id, svcFields);
   if (['tool', 'equipment'].includes(old.type)) {
     const cur = getItem(old.id);
     const wantShop = req.body.isShopTool === undefined ? !!cur.is_shop_tool : asBool(req.body.isShopTool);
@@ -699,7 +719,7 @@ function refStatusOf(e) {
   }
   return null;
 }
-app.get('/api/notifications/unread', auth, (req, res) => res.json({ unread: unreadCount(req.user.id), chatUnread: chat.chatUnreadCount(req.user.id) }));
+app.get('/api/notifications/unread', auth, (req, res) => res.json({ unread: unreadCount(req.user.id), alertCount: ops.alertCount(), chatUnread: chat.chatUnreadCount(req.user.id) }));
 app.post('/api/notifications/read', auth, (req, res) => {
   if (req.body.all) {
     const max = (db.prepare('SELECT MAX(id) m FROM events').get().m) || 0;
@@ -830,7 +850,7 @@ app.get('/api/backup', adminOnly, (req, res) => {
     id: r.id, type: r.type, name: r.name, quantity: r.quantity, location: r.location, description: r.description,
     photo: photoToDataUrl(r.photo), thumb: photoToDataUrl(r.thumb),
     createdAt: r.created_at, createdByName: r.created_by_name, updatedAt: r.updated_at, updatedByName: r.updated_by_name,
-    meterUnit: r.meter_unit, meterValue: r.meter_value, meterUpdatedAt: r.meter_updated_at, meterUpdatedByName: r.meter_updated_by_name,
+    meterUnit: r.meter_unit, meterValue: r.meter_value, meterUpdatedAt: r.meter_updated_at, meterUpdatedByName: r.meter_updated_by_name, serviceIntervalDays: r.service_interval_days, serviceIntervalMeter: r.service_interval_meter, nextServiceDate: r.next_service_date, nextServiceMeter: r.next_service_meter,
     ...(r.type === 'material' ? { categoryId: r.category_id, unit: r.unit || 'each', extra: cats.parseExtra(r.extra) } : {}),
     ...(['tool', 'equipment'].includes(r.type) ? { isShopTool: !!r.is_shop_tool, homeLocation: r.home_location || '' } : {})
   }));
@@ -839,7 +859,7 @@ app.get('/api/backup', adminOnly, (req, res) => {
   }));
   const d = new Date().toISOString().slice(0, 10);
   res.set('Content-Disposition', `attachment; filename="inventory-backup-${d}.json"`);
-  res.type('application/json').send(JSON.stringify({ app: 'jobsite-inventory', version: 5, exportedAt: new Date().toISOString(), settings: settingsObj(), categories: cats.exportCats(), users, items, equipment: equipment.exportData() }));
+  res.type('application/json').send(JSON.stringify({ app: 'jobsite-inventory', version: 5, exportedAt: new Date().toISOString(), settings: settingsObj(), categories: cats.exportCats(), users, items, equipment: equipment.exportData(), ops: ops.exportData() }));
 });
 
 app.post('/api/restore', adminOnly, (req, res) => {
@@ -881,6 +901,7 @@ app.post('/api/restore', adminOnly, (req, res) => {
       } catch (e) { if (e instanceof HttpError) skipped++; else throw e; }
     }
     if (!isV1 && data.equipment) eqCounts = equipment.importData(data.equipment, written);
+    if (!isV1 && data.ops) ops.importData(data.ops);
     if (!isV1 && Array.isArray(data.users)) {
       for (const u of data.users) {
         try {
@@ -907,6 +928,8 @@ const { addReading, meterNum, inboxCounts } = equipment;
 const cats = require('./categories')({ app, db, auth, adminOnly, str, bad, HttpError, now, getItem, itemOut, recordEvent, fmtNum });
 // ---------- company chat (Everyone group + 1-on-1 DMs + media) ----------
 const chat = require('./chat')({ app, db, auth, str, bad, HttpError, now, DATA_DIR, webpush });
+// ---------- jobsites, material/tool requests, equipment issues & alerts ----------
+const ops = require('./ops')({ app, db, auth, adminOnly, str, bad, HttpError, now, DATA_DIR, decodeImage, getItem, itemOut, webpush, fmtNum });
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
