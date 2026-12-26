@@ -408,6 +408,15 @@ function openDb(dataDir) {
       db.pragma('user_version = 11');
     })();
   }
+  if (db.pragma('user_version', { simple: true }) < 12) {
+    // v2.10.2: "Clear all" for past notifications. Per-user marker: events with id <= notif_cleared_upto
+    // are hidden from that user's past notifications feed. Additive only (new column, default 0 = nothing cleared).
+    db.transaction(() => {
+      const cols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
+      if (!cols.includes('notif_cleared_upto')) db.exec('ALTER TABLE users ADD COLUMN notif_cleared_upto INTEGER NOT NULL DEFAULT 0');
+      db.pragma('user_version = 12');
+    })();
+  }
   return db;
 }
 module.exports = { openDb };

@@ -2274,6 +2274,10 @@
       <div id="needsOk"></div>
       <div id="pushCard"></div>
       <a class="btn btn-light btn-wide mb" href="#/requests">My requests</a>
+      <div class="past-notif-head">
+        <h2>Past notifications</h2>
+        <button type="button" class="btn btn-light btn-small" id="clearPast" disabled>Clear all</button>
+      </div>
       <div class="notif-tools">
         <div class="seg" role="group" aria-label="Show">
           <label><input type="radio" name="nf" value="key"><span>Important</span></label>
@@ -2295,7 +2299,7 @@
     const okEl = app.querySelector('#needsOk');
     const reloadOk = async () => { await renderNeedsOk(okEl, reloadAll); };
     const reloadAll = async () => { await Promise.all([renderAlertsArea(app.querySelector('#alertsArea')), reloadOk(), load(false)]); };
-    let list = [], kf = '';
+    let list = [], kf = '', clearedOnce = false;
     const KF = { approval: ['approval', 'request_result'], repair: ['repair', 'repair_status', 'record', 'record_edit'], meter: ['meter_low'], items: ['add', 'delete', 'restore', 'edit', 'qty'] };
     app.querySelectorAll('[data-kf]').forEach(b => b.addEventListener('click', () => {
       kf = b.dataset.kf; app.querySelectorAll('[data-kf]').forEach(x => x.classList.toggle('on', x === b)); paint(S.unread);
@@ -2306,7 +2310,10 @@
       app.querySelector('#unreadLine').textContent = unread ? `${unread} new` : 'All caught up';
       app.querySelector('#markAll').hidden = !unread;
       const shown = kf ? list.filter(n => KF[kf].includes(n.kind)) : list;
-      ul.innerHTML = shown.length ? shown.map(notifHTML).join('') : '<li class="empty"><p>Nothing here yet.</p></li>';
+      const clearBtn = app.querySelector('#clearPast');
+      if (clearBtn) clearBtn.disabled = !list.length;
+      ul.innerHTML = shown.length ? shown.map(notifHTML).join('')
+        : `<li class="empty"><p>${list.length ? 'Nothing here yet.' : (clearedOnce ? 'Past notifications cleared.' : 'Nothing here yet.')}</p></li>`;
     }
     async function load(append) {
       const before = append && list.length ? list[list.length - 1].id : '';
@@ -2324,6 +2331,26 @@
       catch (ex) { toast(ex.message); }
     });
     more.addEventListener('click', () => withBusy(more, () => load(true)));
+    app.querySelector('#clearPast').addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      if (!list.length) return;
+      if (!(await confirmBox('Clear all past notifications?', 'Clear all'))) return;
+      await withBusy(btn, async () => {
+        try {
+          const r = await api('POST', 'notifications/clear', {});
+          list = []; kf = ''; clearedOnce = true;
+          app.querySelectorAll('[data-kf]').forEach(x => x.classList.toggle('on', x.dataset.kf === ''));
+          more.hidden = true;
+          ul.classList.add('notif-clearing');
+          await new Promise(res => setTimeout(res, 180));
+          paint(typeof r.unreadNotifications === 'number' ? r.unreadNotifications : 0);
+          ul.classList.remove('notif-clearing');
+          refreshUnread();
+          toast('Past notifications cleared');
+        } catch (ex) { toast(ex.message || 'Could not clear notifications.'); }
+      });
+      btn.disabled = !list.length;
+    });
     ul.addEventListener('click', async e => {
       const rb = e.target.closest('[data-restore]');
       if (rb) {

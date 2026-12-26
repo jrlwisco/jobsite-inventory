@@ -428,10 +428,10 @@ function filterSql(filter) { return filter === 'all' ? '' : ` AND e.kind IN (${K
 // Admins see the shared feed plus notices meant for them; crew see only notices meant for them.
 function audienceSql(role) { return role === 'admin' ? ' AND (e.recipient_id IS NULL OR e.recipient_id = @me)' : ' AND e.recipient_id = @me'; }
 function unreadCount(userId) {
-  const u = db.prepare('SELECT role, notif_filter, notif_read_upto FROM users WHERE id = ?').get(userId);
+  const u = db.prepare('SELECT role, notif_filter, notif_read_upto, notif_cleared_upto FROM users WHERE id = ?').get(userId);
   if (!u) return 0;
-  return db.prepare(`SELECT COUNT(*) c FROM events e WHERE e.id > @upto AND (e.actor_id IS NULL OR e.actor_id != @me) ${audienceSql(u.role)} ${u.role === 'admin' ? filterSql(u.notif_filter) : ''}
-    AND NOT EXISTS (SELECT 1 FROM event_reads r WHERE r.user_id = @me AND r.event_id = e.id)`).get({ upto: u.notif_read_upto, me: userId }).c;
+  return db.prepare(`SELECT COUNT(*) c FROM events e WHERE e.id > @upto AND e.id > @cleared AND (e.actor_id IS NULL OR e.actor_id != @me) ${audienceSql(u.role)} ${u.role === 'admin' ? filterSql(u.notif_filter) : ''}
+    AND NOT EXISTS (SELECT 1 FROM event_reads r WHERE r.user_id = @me AND r.event_id = e.id)`).get({ upto: u.notif_read_upto, cleared: u.notif_cleared_upto || 0, me: userId }).c;
 }
 function eventText(e, snap, d) {
   const what = ({ tool: 'tool', equipment: 'machine' })[snap.type] || 'material';
@@ -682,13 +682,13 @@ setTimeout(purgeDeleted, 10000).unref();
 
 // ---------- notifications (admins) ----------
 app.get('/api/notifications', auth, (req, res) => {
-  const me = db.prepare('SELECT role, notif_filter, notif_read_upto FROM users WHERE id = ?').get(req.user.id);
+  const me = db.prepare('SELECT role, notif_filter, notif_read_upto, notif_cleared_upto FROM users WHERE id = ?').get(req.user.id);
   const before = Number(req.query.before) || Number.MAX_SAFE_INTEGER;
   const limit = Math.min(100, Number(req.query.limit) || 40);
   const rows = db.prepare(`SELECT e.*, i.deleted_at AS item_deleted_at, i.thumb AS item_thumb, (i.id IS NOT NULL) AS item_exists,
       EXISTS (SELECT 1 FROM event_reads r WHERE r.user_id = @me AND r.event_id = e.id) AS is_read
     FROM events e LEFT JOIN items i ON i.id = e.item_id
-    WHERE e.id < @before ${audienceSql(me.role)} ${me.role === 'admin' ? filterSql(me.notif_filter) : ''} ORDER BY e.created_at DESC, e.id DESC LIMIT @lim`).all({ me: req.user.id, before, lim: limit + 1 });
+    WHERE e.id < @before AND e.id > @cleared ${audienceSql(me.role)} ${me.role === 'admin' ? filterSql(me.notif_filter) : ''} ORDER BY e.created_at DESC, e.id DESC LIMIT @lim`).all({ me: req.user.id, before, cleared: me.notif_cleared_upto || 0, lim: limit + 1 });
   const more = rows.length > limit;
   const list = rows.slice(0, limit).map(e => {
     const snap = JSON.parse(e.snapshot), d = JSON.parse(e.details || '{}');
@@ -704,7 +704,7 @@ app.get('/api/notifications', auth, (req, res) => {
       refStatus: refStatusOf(e)
     };
   });
-  res.json({ items: list, more, unread: unreadCount(req.user.id), filter: me.notif_filter });
+  res.json({ items: list, more, unread: unreadCount(req.user.id), filter: me.notif_filter, clearedUpto: me.notif_cleared_upto || 0 });
 });
 // Current state of the request a notification is about (so old "Approval needed" entries show "Approved by Sara").
 function refStatusOf(e) {
@@ -730,6 +730,15 @@ app.post('/api/notifications/read', auth, (req, res) => {
     db.transaction(() => req.body.ids.slice(0, 500).forEach(id => ins.run(req.user.id, Number(id))))();
   } else throw bad('Nothing to mark.');
   res.json({ unread: unreadCount(req.user.id) });
+});
+// v2.10.2: clear all past notifications for the current user only (hides them from their feed; nothing is deleted).
+// Active Alerts and pending approvals ("Needs your OK") come from other tables and are not affected.
+app.post('/api/notifications/clear', auth, (req, res) => {
+  const max = db.prepare('SELECT COALESCE(MAX(id), 0) m FROM events').get().m;
+  db.prepare('UPDATE users SET notif_cleared_upto = MAX(notif_cleared_upto, @max), notif_read_upto = MAX(notif_read_upto, @max) WHERE id = @me')
+    .run({ max, me: req.user.id });
+  const u = db.prepare('SELECT notif_cleared_upto FROM users WHERE id = ?').get(req.user.id);
+  res.json({ ok: true, clearedUpto: u.notif_cleared_upto, unreadNotifications: unreadCount(req.user.id) });
 });
 app.put('/api/notifications/prefs', adminOnly, (req, res) => {
   const f = req.body.filter === 'all' ? 'all' : 'key';

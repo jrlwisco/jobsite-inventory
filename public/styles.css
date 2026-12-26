@@ -1913,3 +1913,11 @@ html[data-theme="light"] .alert-row-meta { color: #64748b; }
 @media (max-width: 420px) {
   .svc-sched-grid, .alert-set-grid { grid-template-columns: 1fr; }
 }
+
+/* ---------- v2.10.2: Clear all past notifications ---------- */
+.past-notif-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 14px 0 8px; }
+.past-notif-head h2 { margin: 0; font-size: 1.25rem; }
+.past-notif-head .btn { flex: none; min-width: 96px; }
+.past-notif-head .btn:disabled { opacity: .45; cursor: default; }
+.notif-list { transition: opacity .18s ease, transform .18s ease; }
+.notif-list.notif-clearing { opacity: 0; transform: translateY(-6px); }
