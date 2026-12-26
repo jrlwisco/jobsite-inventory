@@ -1,5 +1,5 @@
 /* Service worker: lets the app open with no internet. Bump VERSION when files change. */
-const VERSION = 'v2.10.0';
+const VERSION = 'v2.10.1';
 const SHELL = 'jobsite-inventory-' + VERSION;
 const API_CACHE = 'jobsite-api'; // last-seen lists/photos for viewing offline (cleared on sign-out)
 const FILES = [
@@ -23,6 +23,54 @@ function markCached(res) {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
 }
 const offlineResponse = () => new Response(JSON.stringify({ error: 'offline' }), { status: 504, headers: { 'Content-Type': 'application/json', 'X-Offline': '1' } });
+
+// App shell files (the page, scripts, styles, manifest): always try the network first so a
+// phone never keeps showing an older version while online. The saved copy is only used
+// when there is no signal or the network is too slow.
+const SHELL_TIMEOUT = 4000;
+function isShellFile(req, rel) {
+  if (req.mode === 'navigate' || req.destination === 'document') return true;
+  return /\.(js|css)$/i.test(rel) || rel === 'manifest.json' || rel === '';
+}
+
+async function cachedShell(cache, req) {
+  // Exact match first (respects ?v=...), then a loose match only as an offline fallback.
+  let hit = await cache.match(req);
+  if (!hit) hit = await cache.match(req, { ignoreSearch: true });
+  if (!hit && (req.mode === 'navigate' || req.destination === 'document')) {
+    hit = (await cache.match('./index.html')) || (await cache.match('./'));
+  }
+  return hit;
+}
+
+async function networkFirst(req) {
+  const cache = await caches.open(SHELL);
+  try {
+    // Navigation requests can't be rebuilt with new options, so fetch them as-is
+    // (the server already sends Cache-Control: no-cache for app files).
+    const net = req.mode === 'navigate'
+      ? fetch(req)
+      : fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' });
+    const res = await Promise.race([net, timeout(SHELL_TIMEOUT)]);
+    if (res && res.ok && res.type === 'basic') {
+      const copy = res.clone();
+      cache.put(req, copy).catch(() => {});
+    }
+    return res;
+  } catch (err) {
+    const hit = await cachedShell(cache, req);
+    return hit || new Response('Offline', { status: 504, headers: { 'Content-Type': 'text/plain' } });
+  }
+}
+
+// Icons/images: show the saved copy right away, refresh it in the background.
+async function staleWhileRevalidate(e, req) {
+  const cache = await caches.open(SHELL);
+  const cached = (await cache.match(req)) || (await cache.match(req, { ignoreSearch: true }));
+  const fresh = fetch(req).then(res => { if (res && res.ok && res.type === 'basic') cache.put(req, res.clone()); return res; }).catch(() => undefined);
+  if (cached) { e.waitUntil(fresh); return cached; }
+  return (await fresh) || new Response('Offline', { status: 504 });
+}
 
 self.addEventListener('fetch', e => {
   const req = e.request;
@@ -48,13 +96,10 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  // App files: show the saved copy right away, refresh it in the background.
-  e.respondWith(caches.open(SHELL).then(async cache => {
-    const cached = await cache.match(req, { ignoreSearch: true }) || (req.mode === 'navigate' ? await cache.match('./index.html') : undefined);
-    const fresh = fetch(req).then(res => { if (res && res.ok && res.type === 'basic') cache.put(req, res.clone()); return res; }).catch(() => undefined);
-    if (cached) { e.waitUntil(fresh); return cached; }
-    return (await fresh) || new Response('Offline', { status: 504 });
-  }));
+  if (isShellFile(req, rel)) { e.respondWith(networkFirst(req)); return; }
+
+  // Icons, images and anything else: saved copy first.
+  e.respondWith(staleWhileRevalidate(e, req));
 });
 
 // ---------- Web Push: alerts for admins ----------

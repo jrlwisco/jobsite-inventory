@@ -3770,6 +3770,23 @@
   route();
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-    window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW failed', err)); });
+    // When a newer version of the app takes over, reload once so the screen matches it.
+    // Only if an older version was already running this page (never on a first install), and never in a loop.
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    if (hadController) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloading) return;
+        reloading = true;
+        window.location.reload();
+      });
+    }
+    let swReg = null;
+    const checkForUpdate = () => { if (swReg) swReg.update().catch(() => {}); };
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').then(reg => { swReg = reg; checkForUpdate(); }).catch(err => console.warn('SW failed', err));
+    });
+    // Coming back to the app (e.g. reopening it on an iPhone): look for a newer version.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
   }
 })();
